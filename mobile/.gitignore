@@ -1,0 +1,7 @@
+node_modules/
+google-services.json
+*.jks
+*.keystore
+*.p8
+capturas/
+build/

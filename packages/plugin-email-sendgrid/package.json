@@ -1,0 +1,26 @@
+{
+  "name": "@mailflare/plugin-email-sendgrid",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./mail": "./src/mail.ts"
+  },
+  "mailflare": {
+    "id": "email-sendgrid",
+    "name": "SendGrid",
+    "description": "Envía correo por la Mail Send API de SendGrid y registra rebotes y quejas del Event Webhook (minube.biz).",
+    "kind": "provider",
+    "requires": {},
+    "mailflare": ">=0.1.0",
+    "capabilities": [],
+    "uses": {
+      "app-email": "^1.0.0"
+    },
+    "sends": true
+  },
+  "dependencies": {
+    "@mailflare/plugin-sdk": "*"
+  }
+}

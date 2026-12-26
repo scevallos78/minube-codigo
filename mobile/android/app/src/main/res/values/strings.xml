@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">minube.biz</string>
+    <string name="title_activity_main">minube.biz</string>
+    <string name="package_name">biz.minube.app</string>
+    <string name="custom_url_scheme">biz.minube.app</string>
+    <string name="descargando">Descargando %1$s</string>
+</resources>

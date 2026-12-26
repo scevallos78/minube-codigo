@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sin conexión · minube.biz</title>
+<style>
+:root { color-scheme: light dark; --bg: #f6f8fc; --fg: #202124; --muted: #5f6368; }
+@media (prefers-color-scheme: dark) { :root { --bg: #202124; --fg: #e8eaed; --muted: #9aa0a6; } }
+body { margin: 0; min-height: 100dvh; box-sizing: border-box; padding: 24px; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, sans-serif; }
+main { max-width: 340px; text-align: center; }
+svg { width: 80px; height: 80px; }
+h1 { font-size: 20px; margin: 16px 0 8px; }
+p { margin: 0 0 24px; color: var(--muted); }
+button { font: inherit; font-weight: 600; min-height: 48px; padding: 0 24px; border: 0; border-radius: 999px; background: #0f6b62; color: #fff; }
+</style>
+</head>
+<body>
+<main>
+<svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#0f6b62"/><g transform="translate(0 6)"><circle cx="262" cy="222" r="92" fill="#e9a27c"/><circle cx="168" cy="276" r="70" fill="#fff" stroke="#0f6b62" stroke-width="10"/><circle cx="350" cy="266" r="80" fill="#fff" stroke="#0f6b62" stroke-width="10"/><rect x="104" y="280" width="320" height="76" rx="38" fill="#fff"/></g></svg>
+<h1>Sin conexión</h1>
+<p>No pudimos conectar con minube.biz. Revisa tu internet e inténtalo de nuevo.</p>
+<button type="button">Reintentar</button>
+</main>
+<script>
+const abrir = () => location.replace("https://app.minube.biz/");
+document.querySelector("button").addEventListener("click", abrir);
+window.addEventListener("online", abrir);
+</script>
+</body>
+</html>

@@ -1,0 +1,102 @@
+minube.biz
+==========
+
+Este programa es una obra derivada de Mailflare
+(https://github.com/hieunc229/mailflare), tomada del commit
+50a08efbd2503b02c29bdd4bd2303b5dcec14409, posterior al cambio de licencia a
+AGPL-3.0 (commit 5c2479a9, 3 de septiembre de 2026).
+
+Se distribuye bajo la GNU Affero General Public License v3.0; el texto
+completo está en LICENSE, sin modificar. Si ofreces este programa a usuarios
+a través de una red, debes ofrecerles también su código fuente
+(sección 13 de la AGPL). La interfaz enlaza a este repositorio en
+«Código fuente».
+
+«Mailflare» es el nombre del proyecto original. Este fork no usa esa marca
+ni está respaldado por sus autores.
+
+Cambios principales respecto al original (diciembre de 2026)
+------------------------------------------------------------
+- Multidominio: tablas domain_memberships, sendgrid_domains, mail_addresses
+  e inbound_deliveries; domain_id en mensajes, auditoría y reservas;
+  aislamiento por dominio con Row Level Security en Postgres.
+- Inicio de sesión con Supabase Auth (las sesiones y roles siguen en la app).
+- Alta de dominios en SendGrid (modo simulado sin clave) y entrada de correo
+  por una Edge Function de Supabase, Storage y una cola pgmq.
+- Consola con selector de dominio, buzones y administradores por dominio.
+- Se quitó el código de Cloudflare (Workers, R2, Email Routing, Calls).
+- Español como idioma por defecto.
+
+Autores del proyecto original (según el historial de git)
+---------------------------------------------------------
+- Hieu Nguyen (Jack)
+- bobmcdonald0
+- bob
+- Can K.
+- ssthormess
+- Arda Zeybek
+- Antonio
+- Simon
+- Oday Bakkour
+- Kevin Kyburz
+- Synvoya
+- Bruce McLachlan
+- rome-xi
+- yi111
+- Carl Mercier
+- Justus-Constantin Weidhaus
+- Qadri-uk
+- 才倾梦华V
+- CQMHV
+- Namindu Sanchila Nadeeshan
+- Tarun
+- Yi-111-a
+- egamer24
+- ivi
+- midego
+- vinistoisr
+- Antonio Ivanovski
+- Ariel Yu
+- Edgars Yarmolatiy
+- Emmanuel dos Santos
+- Furkan OZKAN
+- forge-z
+- gspark2600
+- lewis
+- Alexander Lichter
+- Ankur Datta
+- Arnab
+- Basile Vernouillet
+- Benjamin Armstead
+- Brad Hallett
+- Charlie Blundell
+- Colin Williams
+- Constantin Weidhaus
+- Daniel Quah
+- Dinesh-3018
+- Edgard Navarro-Clemons
+- Gabriel Bressan
+- Harsh Virani
+- James
+- Jeremi Bergman
+- Jose Audisio
+- Luca Bertelli
+- Manoel Victor
+- Md Arafat
+- Moiz Contractor
+- Nathan Daeila
+- Oikantik Basu
+- Paul Abramov
+- Ricardo Sawir
+- Ruslan Khasanshin
+- Samfonrojas
+- Vagner Rodrigues
+- baractald
+- bkempinski
+- gbks121
+- kevin
+- milanworks
+- nailao
+- sean0407
+- ujix
+- user.email

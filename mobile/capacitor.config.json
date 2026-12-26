@@ -1,0 +1,16 @@
+{
+	"appId": "biz.minube.app",
+	"appName": "minube.biz",
+	"webDir": "www",
+	"appendUserAgent": "MinubeApp/1",
+	"backgroundColor": "#f6f8fc",
+	"server": {
+		"url": "https://app.minube.biz",
+		"errorPath": "sin-conexion.html"
+	},
+	"ios": { "contentInset": "never" },
+	"plugins": {
+		"PushNotifications": { "presentationOptions": ["badge"] },
+		"Keyboard": { "resize": "native" }
+	}
+}
