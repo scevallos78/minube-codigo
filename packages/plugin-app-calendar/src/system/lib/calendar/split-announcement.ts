@@ -36,18 +36,19 @@ export type SplitAnnouncementSide = {
  * (1) truncation under the ORIGINAL uid: the ORIGINAL DTSTART with the full repeat context, UNTIL at
  * the split, the EXDATEs and the pre-split overrides. The original DTSTART must stay first: sending the
  * fork's later DTSTART with UNTIL at the split would describe an empty recurrence set.
+ * It goes to the guests the original already had (`originalAttendees`), who may differ from the fork's.
  * (2) invitation under the FORK's uid: the fork times as a new series with its own repeat context.
  */
-export function buildSplitAnnouncement(args: { original: SplitAnnouncementSide; fork: SplitAnnouncementSide; organizer: string; attendees: string[] }): { truncationFile: ArrayBuffer; forkFile: ArrayBuffer } {
-	const fileFor = (side: SplitAnnouncementSide) => createCalendarInvitation({
+export function buildSplitAnnouncement(args: { original: SplitAnnouncementSide; fork: SplitAnnouncementSide; organizer: string; attendees: string[]; originalAttendees?: string[] }): { truncationFile: ArrayBuffer; forkFile: ArrayBuffer } {
+	const fileFor = (side: SplitAnnouncementSide, attendees: string[]) => createCalendarInvitation({
 		title: side.title, description: side.description, location: side.location,
 		startsAt: side.startsAt, endsAt: side.endsAt, uid: side.uid, allDay: side.allDay, timeZone: side.timeZone,
-		organizer: args.organizer, attendees: args.attendees, sequence: side.sequence,
+		organizer: args.organizer, attendees, sequence: side.sequence,
 		reminderMinutes: side.reminderMinutes,
 		repeat: side.repeat, rrule: side.rrule, repeatDays: side.repeatDays, repeatAnchorDay: side.repeatAnchorDay,
 		repeatUntil: side.repeatUntil, repeatInterval: side.repeatInterval,
 		repeatWeekday: side.repeatWeekday, repeatWeek: side.repeatWeek,
 		excludedOccurrences: side.excludedOccurrences, overrides: side.overrides,
 	});
-	return { truncationFile: fileFor(args.original), forkFile: fileFor(args.fork) };
+	return { truncationFile: fileFor(args.original, args.originalAttendees ?? args.attendees), forkFile: fileFor(args.fork, args.attendees) };
 }

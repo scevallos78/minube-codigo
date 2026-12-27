@@ -1,13 +1,17 @@
 "use client";
 
 import { authFetch, getClientSessionToken } from "@/lib/auth/client";
-import { getNativePlatform, isNativeDebugBuild } from "./platform";
+import { canRegisterAppPush, getNativePlatform, isNativeDebugBuild } from "./platform";
 
 const TOKEN_KEY = "minube:app-push-token";
 const DISABLED_KEY = "minube:app-push-disabled";
 export const PUSH_CHANNEL = "correo";
+export const CALENDAR_PUSH_CHANNEL = "calendario";
 
-export type AppPushState = { available: boolean; permission: "prompt" | "granted" | "denied"; enabled: boolean };
+/** Los nombres que la persona ve en los ajustes de Android, donde puede silenciar cada tipo de aviso. */
+export type PushChannelNames = { mail: string; calendar: string };
+
+export type AppPushState = { available: boolean; needsUpdate: boolean; permission: "prompt" | "granted" | "denied"; enabled: boolean };
 
 function readStorage(key: string): string | null {
 	try {
@@ -26,20 +30,24 @@ function writeStorage(key: string, value: string | null): void {
 	}
 }
 
-/** Si este servidor tiene las claves para avisar a esta plataforma. Sin ellas no se pide permiso a la persona. */
-async function isAvailable(): Promise<boolean> {
+/**
+ * Si este servidor tiene las claves para avisar a esta plataforma y si la app instalada sabe recibir avisos. Sin las dos
+ * cosas no se pide permiso a la persona. Solo se le pide actualizar cuando actualizar sirve de algo.
+ */
+async function readSupport(): Promise<{ available: boolean; needsUpdate: boolean }> {
 	const platform = getNativePlatform();
-	if (!platform) return false;
+	if (!platform) return { available: false, needsUpdate: false };
 	const response = await authFetch("/api/mobile/app-push", { redirectOnUnauthorized: false });
-	if (!response.ok) return false;
-	return ((await response.json()) as Record<string, boolean>)[platform] === true;
+	const configured = response.ok && ((await response.json()) as Record<string, boolean>)[platform] === true;
+	const supported = canRegisterAppPush(platform, navigator.userAgent);
+	return { available: configured && supported, needsUpdate: configured && !supported };
 }
 
 export async function getAppPushState(): Promise<AppPushState> {
 	const { PushNotifications } = await import("./plugins");
-	const [available, { receive }] = await Promise.all([isAvailable(), PushNotifications.checkPermissions()]);
+	const [{ available, needsUpdate }, { receive }] = await Promise.all([readSupport(), PushNotifications.checkPermissions()]);
 	const permission = receive === "granted" || receive === "denied" ? receive : "prompt";
-	return { available, permission, enabled: available && permission === "granted" && readStorage(DISABLED_KEY) === null };
+	return { available, needsUpdate, permission, enabled: available && permission === "granted" && readStorage(DISABLED_KEY) === null };
 }
 
 /** Guarda en el servidor el token del teléfono para la cuenta abierta. */
@@ -83,23 +91,24 @@ function listenForToken(): Promise<unknown> {
  * Registra el teléfono al abrir la app y al iniciar sesión. Pide permiso solo la primera vez (`prompt`) y nunca si la
  * persona apagó los avisos en Ajustes.
  */
-export async function syncAppPush(channelName: string): Promise<void> {
+export async function syncAppPush(channels: PushChannelNames): Promise<void> {
 	if (!getNativePlatform() || !getClientSessionToken() || readStorage(DISABLED_KEY) !== null) return;
-	if (!(await isAvailable())) return;
+	if (!(await readSupport()).available) return;
 	const { PushNotifications } = await import("./plugins");
 	let { receive } = await PushNotifications.checkPermissions();
 	if (receive !== "granted" && receive !== "denied") ({ receive } = await PushNotifications.requestPermissions());
 	if (receive !== "granted") return;
 	await listenForToken();
 	if (getNativePlatform() === "android") {
-		await PushNotifications.createChannel({ id: PUSH_CHANNEL, name: channelName, importance: 4, visibility: 0 });
+		await PushNotifications.createChannel({ id: PUSH_CHANNEL, name: channels.mail, importance: 4, visibility: 0 });
+		await PushNotifications.createChannel({ id: CALENDAR_PUSH_CHANNEL, name: channels.calendar, importance: 4, visibility: 0 });
 	}
 	await PushNotifications.register();
 }
 
-export async function enableAppPush(channelName: string): Promise<void> {
+export async function enableAppPush(channels: PushChannelNames): Promise<void> {
 	writeStorage(DISABLED_KEY, null);
-	await syncAppPush(channelName);
+	await syncAppPush(channels);
 }
 
 /** Quita este teléfono de la cuenta abierta. Las demás cuentas de la app conservan sus avisos. */

@@ -10,6 +10,7 @@ import { dateFromZonedFields, formatUserDate, getDisplayLocale, formatUserDateTi
 export const CALENDAR_START_HOUR = 0;
 export const CALENDAR_END_HOUR = 24;
 export const CALENDAR_HOUR_HEIGHT = 36;
+export const CALENDAR_HOURS_WIDTH = 64;
 export const UPCOMING_BATCH_SIZE = 14;
 export const WEEKDAY_OPTIONS = [
   { value: 0, label: "Sun" }, { value: 1, label: "Mon" }, { value: 2, label: "Tue" },
@@ -310,6 +311,16 @@ export function eventEndAfterMinutes(start: string, minutes: number): string {
 export function currentTimePosition(value: Date): number {
   const fields = zonedDateFields(value, getUserTimeZone());
   return ((fields.getUTCHours() - CALENDAR_START_HOUR) * 60 + fields.getUTCMinutes() + fields.getUTCSeconds() / 60) * CALENDAR_HOUR_HEIGHT / 60;
+}
+
+/** How far to scroll a week `gridWidth` wide so the column of `day` comes right after the hours. */
+export function weekScrollLeft(day: Date, gridWidth: number): number {
+  return zonedDateFields(day, getUserTimeZone()).getUTCDay() * (gridWidth - CALENDAR_HOURS_WIDTH) / 7;
+}
+
+/** The hour the grid opens at: a little before now. */
+export function firstVisibleHour(now: Date): number {
+  return Math.max(0, zonedDateFields(now, getUserTimeZone()).getUTCHours() - 2 - CALENDAR_START_HOUR);
 }
 
 export function formatHour(hour: number): string {

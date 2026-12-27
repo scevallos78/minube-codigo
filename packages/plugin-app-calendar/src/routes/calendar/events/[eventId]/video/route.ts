@@ -4,10 +4,9 @@ import { getDb } from "@mailflare/plugin-sdk/host/db";
 import { calendarEvents, meetingLinks } from "@mailflare/plugin-sdk/host/db/schema";
 import { appGate } from "@mailflare/plugin-sdk/host/lib/apps/gate";
 import { authorizeCalendarRequest, calendarKeyCanSendInvitations } from "@mailflare/plugin-sdk/host/lib/calendar/api-auth";
-import { sendToAttendees } from "../../../../../system/lib/calendar/invite-delivery";
+import { mailCalendarFile, storedAttendees } from "../../../../../system/lib/calendar/invite-mailer";
 import { createCalendarInvitation } from "@mailflare/plugin-sdk/host/lib/calendar/utils";
 import { getEnv } from "@mailflare/plugin-sdk/host/lib/cloudflare";
-import { sendEmail } from "@mailflare/plugin-sdk/host/lib/email/send";
 import { ensureMeetingLink, holdMeetingInvites } from "@mailflare/plugin-sdk/host/lib/meetings/service";
 import { MeetingError, withJoinLine } from "@mailflare/plugin-sdk/host/lib/meetings/utils";
 import { readJsonObject } from "@mailflare/plugin-sdk/host/lib/http/request";
@@ -38,15 +37,14 @@ async function postHandler(request: Request, { params }: CalendarEventRouteParam
 	}
 	const description = withJoinLine(event.description, link.joinUrl);
 	await db.update(calendarEvents).set({ description, updatedAt: new Date() }).where(eq(calendarEvents.id, event.id));
-	let attendees: string[] = [];
-	try { attendees = (JSON.parse(event.attendees || "[]") as string[]).filter((address) => /^\S+@\S+\.\S+$/.test(address)); } catch { attendees = []; }
+	const attendees = storedAttendees(event.attendees);
 	const mailboxId = input.mailboxId ?? event.mailboxId;
 	let inviteErrors: string[] = [];
 	// Only invitations that were held back are sent here; ones already out are never sent twice.
 	if (meeting.invitesHeld && attendees.length && mailboxId && input.from) {
 		if (!calendarKeyCanSendInvitations(key, mailboxId)) return NextResponse.json({ error: "Sending invitations requires mail send permission for this mailbox" }, { status: 403 });
 		const file = createCalendarInvitation({ title: event.title, description, location: event.location, startsAt: event.startsAt, endsAt: event.endsAt, uid: event.id, allDay: event.allDay, timeZone: event.timeZone, organizer: input.from, attendees, sequence: 0, reminderMinutes: event.reminderMinutes, repeat: "none", repeatDays: [], repeatAnchorDay: null, repeatUntil: null, repeatInterval: 1, repeatWeekday: null, repeatWeek: null, excludedOccurrences: [], overrides: [] });
-		inviteErrors = await sendToAttendees(env, attendees, (to) => sendEmail(env, { userId: user.id, mailboxId, from: input.from!, to, subject: `Invitation: ${event.title}`, text: description || `You are invited to ${event.title}.`, attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: file }] }));
+		inviteErrors = await mailCalendarFile(env, { userId: user.id, mailboxId, from: input.from, attendees, kind: "invite", event: { ...event, description }, file });
 	}
 	if (meeting.invitesHeld && !inviteErrors.length) await holdMeetingInvites(env, user.id, meeting.requestId, false);
 	return NextResponse.json({ meeting: { status: "ready", joinUrl: link.joinUrl }, ...(inviteErrors.length ? { inviteErrors } : {}) });

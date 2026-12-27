@@ -11,16 +11,43 @@ export function normalizeReminderMinutes(value: unknown): number | null {
 	return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_REMINDER_MINUTES ? value : null;
 }
 
-/** Push body: when the occurrence starts in the event's zone, then the place if it has one. */
-export function formatReminderBody(startsAt: Date, timeZone: string, location: string): string {
-	let time: string;
+type ReminderTextOptions = { locale?: string; allDay?: boolean; now?: Date };
+
+/** The day and time of an occurrence as a person reads it. The day is left out when it is today, and the time when the event lasts all day. */
+function reminderParts(startsAt: Date, timeZone: string, { locale = "en-US", allDay = false, now }: ReminderTextOptions): { today: boolean; day: string; time: string } {
+	const day = (value: Date) => new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric", timeZone }).format(value);
+	return {
+		today: now !== undefined && day(now) === day(startsAt),
+		day: day(startsAt),
+		time: allDay ? "" : new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone }).format(startsAt),
+	};
+}
+
+const isSpanish = (locale = "en-US") => locale.split("-")[0] === "es";
+
+/** Push body: when the occurrence starts in `timeZone`, then the place if it has one. */
+export function formatReminderBody(startsAt: Date, timeZone: string, location: string, options: ReminderTextOptions = {}): string {
+	let when: string;
 	try {
-		time = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone }).format(startsAt);
+		const { today, day, time } = reminderParts(startsAt, timeZone, options);
+		when = [today ? (isSpanish(options.locale) ? "Hoy" : "Today") : day, time].filter(Boolean).join(", ");
 	} catch {
-		time = startsAt.toISOString();
+		when = startsAt.toISOString();
 	}
 	const place = location.trim();
-	return place ? `${time} · ${place}` : time;
+	return place ? `${when} · ${place}` : when;
+}
+
+/**
+ * The reminder a phone app shows. It passes through Google and Apple unencrypted, so it says when the event is and
+ * never its title or place.
+ */
+export function privateReminderText(startsAt: Date, timeZone: string, options: ReminderTextOptions = {}): { title: string; body: string } {
+	const { today, day, time } = reminderParts(startsAt, timeZone, options);
+	if (isSpanish(options.locale)) {
+		return { title: "Recordatorio de tu calendario", body: `Tienes un evento ${today ? "hoy" : `el ${day}`}${time ? ` a las ${time}` : ""}` };
+	}
+	return { title: "Calendar reminder", body: `You have an event ${today ? "today" : `on ${day}`}${time ? ` at ${time}` : ""}` };
 }
 
 /** The reminder cron period. An "at time of event" reminder has a zero-width window, so it also fires for starts up to this long ago, but only for events that existed (were last saved) before that start. */

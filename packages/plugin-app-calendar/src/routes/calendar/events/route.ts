@@ -4,8 +4,7 @@ import { getDb } from "@mailflare/plugin-sdk/host/db";
 import { calendarEventOverrides, calendarEvents, calendarOccurrenceResponses } from "@mailflare/plugin-sdk/host/db/schema";
 import { getEnv } from "@mailflare/plugin-sdk/host/lib/cloudflare";
 import { newId } from "@mailflare/plugin-sdk/host/lib/ids";
-import { sendEmail } from "@mailflare/plugin-sdk/host/lib/email/send";
-import { sendToAttendees } from "../../../system/lib/calendar/invite-delivery";
+import { mailCalendarFile } from "../../../system/lib/calendar/invite-mailer";
 import { assertInviteesAllowed } from "@mailflare/plugin-sdk/host/lib/deliverability/suppression";
 import { SuppressedRecipientError, suppressedRecipientBody } from "@mailflare/plugin-sdk/host/lib/deliverability/suppression-utils";
 import { createCalendarInvitation } from "@mailflare/plugin-sdk/host/lib/calendar/utils";
@@ -111,13 +110,14 @@ async function postHandler(request: Request) {
 	const event = { id: eventId, userId: user.id, mailboxId: input.mailboxId ?? null, title: input.title.trim(), description, location: input.location?.trim() ?? "", attendees: JSON.stringify(attendees), color: normalizeCalendarColor(input.color), repeat, repeatDays: JSON.stringify(repeatDays), repeatAnchorDay: repeat === "monthly" && Number.isInteger(input.repeatAnchorDay) && input.repeatAnchorDay! >= 1 && input.repeatAnchorDay! <= 31 ? input.repeatAnchorDay : null, repeatInterval, repeatWeekday, repeatWeek, repeatUntil, allDay: input.allDay === true, eventSequence: 0, reminderMinutes: normalizeReminderMinutes(input.reminderMinutes), startsAt, endsAt };
 	const savedEvent = { ...event, timeZone: input.timeZone ? normalizeTimeZone(input.timeZone) : getRequestTimeZone(request, user.timeZone) };
 	await getDb(env).insert(calendarEvents).values(savedEvent);
-	let inviteErrors: string[] = [];
+	// Saved from the calendar with no mailbox to send from: say so instead of leaving the guests out silently.
+	let inviteErrors: string[] = !key && !input.mailboxId ? attendees : [];
 	// Invitations go out once the link is saved. After a failed room they wait for a retry, unless the caller said to go without.
 	const holdInvites = meetingFailure !== null && input.sendWithoutVideo !== true;
 	if (holdInvites && attendees.length && input.mailboxId && input.requestId) await holdMeetingInvites(env, user.id, input.requestId, true);
 	if (attendees.length && input.mailboxId && !holdInvites) {
 		const calendarFile = createCalendarInvitation({ title: event.title, description: event.description, location: event.location, startsAt, endsAt, uid: event.id, allDay: event.allDay, timeZone: savedEvent.timeZone, organizer: input.from || undefined, attendees, sequence: 0, reminderMinutes: event.reminderMinutes, repeat, repeatDays, repeatAnchorDay: event.repeatAnchorDay, repeatUntil, repeatInterval, repeatWeekday, repeatWeek, excludedOccurrences: [], overrides: [] });
-		inviteErrors = await sendToAttendees(env, attendees, (to) => sendEmail(env, { userId: user.id, mailboxId: input.mailboxId!, from: input.from ?? "", to, subject: `Invitation: ${event.title}`, text: event.description || `You are invited to ${event.title}.`, attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: calendarFile }] }));
+		inviteErrors = await mailCalendarFile(env, { userId: user.id, mailboxId: input.mailboxId, from: input.from ?? "", attendees, kind: "invite", event: savedEvent, file: calendarFile });
 	}
 	return NextResponse.json({
 		event: savedEvent,

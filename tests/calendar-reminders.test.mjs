@@ -20,7 +20,7 @@ await build({
 	alias: { "@": join(root, "src") },
 	logLevel: "silent",
 });
-const { normalizeReminderMinutes, formatReminderBody, REMINDER_MINUTE_OPTIONS, dueReminderOccurrences } = await import(pathToFileURL(join(outDir, "utils.mjs")).href);
+const { normalizeReminderMinutes, formatReminderBody, REMINDER_MINUTE_OPTIONS, dueReminderOccurrences, privateReminderText } = await import(pathToFileURL(join(outDir, "utils.mjs")).href);
 
 test("reminder offsets accept whole minutes in range and nothing else", () => {
 	for (const minutes of REMINDER_MINUTE_OPTIONS) assert.equal(normalizeReminderMinutes(minutes), minutes);
@@ -57,4 +57,24 @@ test("an at-time reminder does not fire for an event created or edited after its
 	assert.equal(dueReminderOccurrences(edited, new Date("2026-11-02T10:02:00Z"), 0, 3).length, 0);
 	const early = { ...reminderEvent, updatedAt: new Date("2026-11-02T09:59:00Z") };
 	assert.equal(dueReminderOccurrences(early, new Date("2026-11-02T10:02:00Z"), 0, 3).length, 1);
+});
+
+test("a Spanish reminder leaves out the day when it is today and the time when it lasts all day", () => {
+	const start = new Date("2026-11-02T20:00:00Z");
+	const zone = "America/Guayaquil";
+	const today = { locale: "es", now: new Date("2026-11-02T19:50:00Z") };
+	assert.equal(formatReminderBody(start, zone, "Sala 4", today), "Hoy, 15:00 · Sala 4");
+	assert.equal(formatReminderBody(start, zone, "", { locale: "es", now: new Date("2026-11-01T20:00:00Z") }), "lun, 2 nov, 15:00");
+	assert.equal(formatReminderBody(new Date("2026-11-02T05:00:00Z"), zone, "", { locale: "es", allDay: true, now: new Date("2026-11-01T15:00:00Z") }), "lun, 2 nov");
+	// 23:50 in Guayaquil is already the next day in UTC: today is the user's day.
+	assert.equal(formatReminderBody(new Date("2026-11-03T04:50:00Z"), zone, "", today), "Hoy, 23:50");
+});
+
+test("the reminder for phone apps says when, and has nowhere to put the title or place", () => {
+	const start = new Date("2026-11-02T20:00:00Z");
+	const now = new Date("2026-11-02T19:50:00Z");
+	assert.deepEqual(privateReminderText(start, "America/Guayaquil", { locale: "es", now }), { title: "Recordatorio de tu calendario", body: "Tienes un evento hoy a las 15:00" });
+	assert.equal(privateReminderText(start, "America/Guayaquil", { locale: "es", now: new Date("2026-11-01T12:00:00Z") }).body, "Tienes un evento el lun, 2 nov a las 15:00");
+	assert.equal(privateReminderText(start, "America/Guayaquil", { locale: "es", now, allDay: true }).body, "Tienes un evento hoy");
+	assert.equal(privateReminderText(start, "America/New_York", { locale: "fr", now }).title, "Calendar reminder");
 });

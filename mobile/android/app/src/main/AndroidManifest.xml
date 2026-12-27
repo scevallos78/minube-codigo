@@ -24,6 +24,10 @@
 
         </activity>
 
+        <!-- Firebase solo crea el identificador del teléfono cuando la persona acepta los avisos (así está declarado en Google Play). -->
+        <meta-data
+            android:name="firebase_messaging_auto_init_enabled"
+            android:value="false" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@drawable/ic_aviso" />

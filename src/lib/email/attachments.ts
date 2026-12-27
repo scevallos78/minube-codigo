@@ -20,6 +20,7 @@ import {
 } from "./attachment-limits";
 import { getDirectAttachMb, getOutboundAttachmentMaxMb } from "./attachment-policy";
 import { deleteUnreferencedObjects } from "@/lib/drive/shared-objects";
+import { deleteUnsavedFiles } from "@/lib/mail-archive/retention";
 
 /** The default outgoing cap, kept in bytes for callers that need a fixed ceiling. */
 export const MAX_ATTACHMENT_SIZE = DEFAULT_OUTBOUND_ATTACHMENT_MAX_MB * 1_000_000;
@@ -127,7 +128,7 @@ export async function storeMessageAttachments(
 			});
 		}
 	} catch (error) {
-		await Promise.all(stored.map((attachment) => env.BUCKET.delete(attachment.r2Key)));
+		await deleteUnsavedFiles(env, stored.map((attachment) => attachment.r2Key));
 		throw error;
 	}
 

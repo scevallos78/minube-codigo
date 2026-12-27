@@ -2140,3 +2140,72 @@ export const inboundDeliveries = sqliteTable("inbound_deliveries", {
 	receivedAt: integer("received_at").notNull().$defaultFn(() => Math.floor(Date.now() / 1000)),
 	processedAt: integer("processed_at"),
 });
+
+/**
+ * Archivo de correos (estilo Google Vault): copia de cada correo borrado. Solo lo escriben los triggers de la
+ * migración mail_archive (0049 en PostgreSQL) y no tiene claves foráneas, para que ningún borrado lo alcance.
+ * Lo lee src/lib/mail-archive/.
+ */
+export const mailArchive = sqliteTable(
+	"mail_archive",
+	{
+		/** El id que tenía el mensaje. */
+		id: text("id").primaryKey(),
+		mailboxId: text("mailbox_id"),
+		userId: text("user_id").notNull(),
+		domainId: text("domain_id"),
+		direction: text("direction", { enum: ["inbound", "outbound"] }).notNull(),
+		providerMessageId: text("provider_message_id"),
+		threadId: text("thread_id"),
+		fromAddr: text("from_addr").notNull(),
+		toAddr: text("to_addr").notNull(),
+		ccAddr: text("cc_addr"),
+		bccAddr: text("bcc_addr"),
+		replyTo: text("reply_to"),
+		subject: text("subject"),
+		snippet: text("snippet"),
+		textBody: text("text_body"),
+		htmlBody: text("html_body"),
+		rawR2Key: text("raw_r2_key"),
+		/** Estado que tenía al borrarse. */
+		status: text("status").notNull(),
+		createdAt: timestamp("created_at").notNull(),
+		deletedAt: timestamp("deleted_at").notNull(),
+	},
+	(t) => [
+		index("mail_archive_created_idx").on(t.createdAt, t.id),
+		index("mail_archive_mailbox_idx").on(t.mailboxId, t.createdAt),
+		index("mail_archive_raw_key_idx").on(t.rawR2Key),
+	],
+);
+
+/** Adjuntos de correos borrados, o quitados de un correo que sigue vivo. */
+export const mailArchiveAttachments = sqliteTable(
+	"mail_archive_attachments",
+	{
+		id: text("id").primaryKey(),
+		messageId: text("message_id").notNull(),
+		filename: text("filename").notNull(),
+		contentType: text("content_type").notNull(),
+		size: integer("size").notNull(),
+		disposition: text("disposition", { enum: ["attachment", "inline"] }).notNull(),
+		contentId: text("content_id"),
+		r2Key: text("r2_key").notNull(),
+		createdAt: timestamp("created_at").notNull(),
+		deletedAt: timestamp("deleted_at").notNull(),
+	},
+	(t) => [index("mail_archive_attachments_message_idx").on(t.messageId), index("mail_archive_attachments_key_idx").on(t.r2Key)],
+);
+
+/** Todos los buzones que existieron, con su dueño: el nombre sobrevive al buzón y a la cuenta. */
+export const mailArchiveMailboxes = sqliteTable("mail_archive_mailboxes", {
+	mailboxId: text("mailbox_id").primaryKey(),
+	domainId: text("domain_id"),
+	address: text("address").notNull(),
+	type: text("type").notNull(),
+	ownerUserId: text("owner_user_id"),
+	ownerName: text("owner_name"),
+	ownerEmail: text("owner_email"),
+	createdAt: timestamp("created_at").notNull(),
+	deletedAt: timestamp("deleted_at"),
+});

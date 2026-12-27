@@ -9,6 +9,8 @@ import { getEnv } from "@mailflare/plugin-sdk/host/lib/cloudflare";
 import { buildCounterIcs, buildReplyIcs, buildReplyText, parseCounterProposal, parseInvite, type InviteResponse, type ParsedInvite } from "@mailflare/plugin-sdk/host/lib/calendar/invite";
 import { findInviteAttachment, MAX_INVITE_BYTES } from "@mailflare/plugin-sdk/host/lib/calendar/invite-attachment";
 import { addExcludedOccurrence, normalizeInviteSender, planInviteAnswer } from "@mailflare/plugin-sdk/host/lib/calendar/invite-rules";
+import { formatInviteWhen, inviteAnswerWords } from "@mailflare/plugin-sdk/host/lib/calendar/invite-text";
+import { getRequestLocale } from "@mailflare/plugin-sdk/host/lib/i18n/server";
 import { inviteEventId, inviteEventValues, recipientInviteTimeZone, sameInviteSender, upsertEventOverride } from "@mailflare/plugin-sdk/host/lib/calendar/invite-store";
 import { hasValidSessionMutationOrigin } from "@mailflare/plugin-sdk/host/lib/auth/origin";
 import { getEmailAddress, splitEmailAddressList } from "@mailflare/plugin-sdk/host/lib/email/address";
@@ -180,14 +182,14 @@ async function postHandler(request: Request, { params }: InviteRouteParams) {
 		const candidates = [...splitEmailAddressList(message.toAddr), ...splitEmailAddressList(message.ccAddr ?? "")].map(getEmailAddress).filter(Boolean);
 		if (isCounter && !proposal) return NextResponse.json({ error: "Choose a valid proposed start and end" }, { status: 400 });
 		const counterProposal = isCounter ? proposal : null;
-		const verb = counterProposal ? "New time proposed" : { accepted: "Accepted", tentative: "Tentatively accepted", declined: "Declined" }[response];
-		const subject = `${verb}: ${invite.title}`.replace(/\s+/g, " ").trim();
+		const locale = await getRequestLocale();
+		const words = inviteAnswerWords(counterProposal ? "counter" : response, locale);
+		const subject = `${words.subject}: ${invite.title}`.replace(/\s+/g, " ").trim();
 		let lastError: unknown = null;
 		for (const from of candidates) {
 			try {
-				const text = counterProposal
-					? `${buildReplyText(from, "proposed a new time for", invite.title, body.note)}\n\nProposed time: ${counterProposal.startsAt.toISOString()} - ${counterProposal.endsAt.toISOString()}`
-					: buildReplyText(from, verb.toLowerCase(), invite.title, body.note);
+				const answer = buildReplyText(from, words.verb, invite.title, body.note);
+				const text = counterProposal ? `${answer}\n\n${words.proposed}: ${formatInviteWhen({ ...counterProposal, timeZone: userZone }, locale)}` : answer;
 				const ics = counterProposal
 					? buildCounterIcs(invite, from, counterProposal, typeof body.note === "string" && body.note.trim() ? { message: body.note } : undefined)
 					: buildReplyIcs(invite, from, response);

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Archive,
   DatabaseBackup,
   Globe2,
   Activity,
@@ -54,6 +55,7 @@ const sections: { id?: string; labelKey?: TranslationKey; links: AdminNavLink[] 
       { href: "/consola", labelKey: "admin.nav.domains", icon: Globe2, permission: "domains" },
       { href: "/deliverability", labelKey: "admin.nav.deliverability", icon: ShieldAlert, permission: "domains" },
       { href: "/routing", labelKey: "admin.nav.routing", icon: Route, permission: "domains" },
+      { href: "/archive", labelKey: "admin.nav.archive", icon: Archive, permission: "primary" },
       { href: "/webhooks", labelKey: "admin.nav.webhooks", icon: Webhook, permission: "primary" },
       { href: "/spam-filter", labelKey: "admin.nav.spamFilter", icon: ShieldCheck, permission: "primary" },
     ],

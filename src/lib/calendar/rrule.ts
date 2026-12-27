@@ -429,13 +429,13 @@ export function legacyRepeatFor(value: string, start: Date, zone?: string | null
 	if (!candidate) return null;
 	const far = new Date(start.getTime() + 200 * 366 * DAY);
 	const wanted = expandRrule(rule, start, timeZone, start, far, MAX_LEGACY_CHECK);
-	// repeatUntil is exclusive. UNTIL gives it directly (the 400 compared instants may stop long before a far UNTIL); COUNT is
+	// repeatUntil is exclusive and stored in whole seconds, so it is one second later. UNTIL gives it directly (the 400 compared instants may stop long before a far UNTIL); COUNT is
 	// the instant after its last occurrence, which is only known when the compared instants reach it.
-	if (rule.untilMs !== null) candidate.repeatUntil = new Date(rule.untilMs + 1);
+	if (rule.untilMs !== null) candidate.repeatUntil = new Date(rule.untilMs + 1000);
 	else if (rule.untilDay !== null) candidate.repeatUntil = dateFromZonedFields(new Date((rule.untilDay + 1) * DAY), timeZone);
 	else if (rule.count !== null) {
 		if (rule.count > MAX_LEGACY_CHECK) return null;
-		candidate.repeatUntil = new Date(wanted[wanted.length - 1].getTime() + 1);
+		candidate.repeatUntil = new Date(wanted[wanted.length - 1].getTime() + 1000);
 	}
 	const legacy = legacyRrule(candidate, start, timeZone)!;
 	const got = expandRrule(legacy, start, timeZone, start, far, MAX_LEGACY_CHECK);

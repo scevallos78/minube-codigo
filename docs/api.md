@@ -223,7 +223,7 @@ On a mailbox's settings page, **Generate masked address** creates a random alias
 Auth: session, or a key with `calendar:read` / `calendar:write`. Invitations also need `send` on the mailbox.
 
 - `repeat`: `daily`, `weekly`, `monthly`, `weekdays`, with an optional end and skipped dates.
-- With attendees and a sending mailbox, invitations, updates and cancellations are emailed as `.ics`. Failed addresses are returned in `inviteErrors`.
+- With attendees and a sending mailbox, invitations, updates and cancellations are emailed as `.ics`. Attendees left out of a `PATCH` get a cancellation. Failed addresses are returned in `inviteErrors`.
 - MCP and assistant events send no invitations ([tools](email-assistant-and-mcp.md#calendar-tools)).
 
 ## Booking pages

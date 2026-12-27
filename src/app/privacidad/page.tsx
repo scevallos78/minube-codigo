@@ -9,7 +9,7 @@ export default function PrivacidadPage() {
 	return (
 		<main className="mx-auto max-w-2xl px-6 py-12 text-fg-body">
 			<h1 className="text-2xl font-semibold text-fg">Política de privacidad de minube.biz</h1>
-			<p className="mt-2 text-sm text-fg-muted">Vale para app.minube.biz y para las apps de iOS y Android. Última actualización: 25 de diciembre de 2026.</p>
+			<p className="mt-2 text-sm text-fg-muted">Vale para app.minube.biz y para las apps de iOS y Android. Última actualización: 26 de diciembre de 2026.</p>
 			<div className="mt-8 space-y-6 text-sm leading-6 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-fg [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5">
 				<section>
 					<h2>Qué datos guardamos</h2>
@@ -30,21 +30,21 @@ export default function PrivacidadPage() {
 						<li>Supabase guarda la base de datos y gestiona el inicio de sesión.</li>
 						<li>Vercel ejecuta el sistema y guarda los archivos.</li>
 						<li>Twilio SendGrid envía y recibe los correos.</li>
-						<li>Apple y Google entregan los avisos al teléfono. El aviso solo dice que hay un correo nuevo: no lleva remitente, asunto ni texto.</li>
+						<li>Apple y Google entregan los avisos al teléfono. El de un correo solo dice que llegó uno nuevo: no lleva remitente, asunto ni texto. El de un evento del calendario solo dice cuándo es: no lleva su nombre ni el lugar.</li>
 					</ul>
-					<p className="mt-2">Si tu cuenta es de una empresa, quien administra su dominio puede crear, cambiar y borrar cuentas y buzones de ese dominio.</p>
+					<p className="mt-2">Si tu cuenta es de una empresa, quien administra su dominio puede crear, cambiar y borrar cuentas y buzones de ese dominio. El superadministrador del servicio puede consultar los correos de todas las cuentas, también los borrados; cada consulta queda registrada.</p>
 				</section>
 				<section>
 					<h2>Permisos de la app</h2>
 					<ul>
-						<li>Avisos: para saber que llegó un correo. Puedes apagarlos en Ajustes.</li>
+						<li>Avisos: para saber que llegó un correo o que se acerca un evento de tu calendario. Puedes apagarlos en Ajustes.</li>
 						<li>Huella o rostro: solo si enciendes el bloqueo. La comprobación la hace el teléfono; nunca recibimos esos datos.</li>
 						<li>Cámara, micrófono y fotos: solo cuando eliges adjuntar una foto o un video.</li>
 					</ul>
 				</section>
 				<section id="eliminar">
 					<h2>Conservar y eliminar</h2>
-					<p>Guardamos tus datos mientras tu cuenta exista. Para eliminar tu cuenta y su contenido, pídelo a quien administra tu dominio o escribe a <a className="underline" href={`mailto:${CONTACT}`}>{CONTACT}</a> desde la dirección de la cuenta. También puedes pedirnos una copia o una corrección de tus datos.</p>
+					<p>Guardamos tus datos mientras tu cuenta exista. Los correos enviados y recibidos se conservan además en un archivo: borrarlos de tu buzón, o eliminar la cuenta, no los quita de ahí. Para eliminar tu cuenta y su contenido, o para pedir que también se borren del archivo, pídelo a quien administra tu dominio o escribe a <a className="underline" href={`mailto:${CONTACT}`}>{CONTACT}</a> desde la dirección de la cuenta. También puedes pedirnos una copia o una corrección de tus datos.</p>
 				</section>
 				<section>
 					<h2>Contacto</h2>

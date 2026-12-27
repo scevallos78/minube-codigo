@@ -64,6 +64,18 @@ export function buildFcmMessage(token: string, accountId: string, message: NewMe
 	};
 }
 
+/** Un aviso que no es de correo, como un recordatorio del calendario. `url` es la pantalla que se abre al tocarlo. */
+export function buildFcmContent(token: string, accountId: string, content: { title: string; body: string; tag: string; url: string; channel: string }) {
+	return {
+		message: {
+			token,
+			notification: { title: content.title, body: content.body },
+			data: { accountId, url: content.url },
+			android: { priority: "HIGH", notification: { channel_id: content.channel, tag: content.tag } },
+		},
+	};
+}
+
 /** "gone" cuando el teléfono ya no existe para Google (app desinstalada o token cambiado). */
 export async function sendFcm(config: FcmConfig, accessToken: string, body: unknown): Promise<{ kind: "sent" | "gone" | "failed"; status: number }> {
 	const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(config.projectId)}/messages:send`, {

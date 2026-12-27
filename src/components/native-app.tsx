@@ -22,17 +22,18 @@ export function NativeApp() {
 function NativeBehaviour() {
 	const { t } = useLanguage();
 	const pathname = usePathname();
-	const channelName = t("nativeApp.pushTitle");
+	const mailChannel = t("nativeApp.pushTitle");
+	const calendarChannel = t("calendar.reminder");
 
 	useEffect(() => {
-		const sync = () => void syncAppPush(channelName).catch((error) => console.warn("[app] avisos sin registrar", error));
+		const sync = () => void syncAppPush({ mail: mailChannel, calendar: calendarChannel }).catch((error) => console.warn("[app] avisos sin registrar", error));
 		const onSession = (event: Event) => {
 			if ((event as CustomEvent<AuthSessionChangedDetail>).detail?.authenticated) sync();
 		};
 		sync();
 		window.addEventListener(AUTH_SESSION_CHANGED_EVENT, onSession);
 		return () => window.removeEventListener(AUTH_SESSION_CHANGED_EVENT, onSession);
-	}, [channelName]);
+	}, [mailChannel, calendarChannel]);
 
 	useEffect(() => {
 		if (pathname === "/login" && !getClientSessionToken()) void forgetAppPush().catch(() => undefined);
@@ -100,7 +101,7 @@ function NativeBehaviour() {
 	return createPortal(<AppLockScreen />, document.body);
 }
 
-/** Abre el mensaje del aviso, cambiando antes a la cuenta que lo recibió si hay varias en la app. */
+/** Abre el mensaje o la pantalla del aviso, cambiando antes a la cuenta que lo recibió si hay varias en la app. */
 async function openPush(data: unknown): Promise<void> {
 	const target = readPushTarget(data);
 	if (!target) return;
@@ -108,5 +109,5 @@ async function openPush(data: unknown): Promise<void> {
 		const account = (await fetchBrowserAccounts()).find((entry) => entry.userId === target.accountId);
 		if (account && !account.active) await switchBrowserAccount(account.userId);
 	}
-	window.location.assign(`/inbox/${target.messageId}`);
+	window.location.assign("url" in target ? target.url : `/inbox/${target.messageId}`);
 }

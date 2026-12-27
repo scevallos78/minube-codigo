@@ -1,4 +1,5 @@
 import { isNodeRuntime } from "@/lib/runtime";
+import { discardUnsavedMessage } from "@/lib/mail-archive/retention";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { getDb } from "@/db";
 import { conversationNotes, mailboxes, messages, outboundJobs } from "@/db/schema";
@@ -161,7 +162,7 @@ export async function sendEmail(
 			attachments[index].size = attachment.size;
 		});
 	} catch (error) {
-		await db.delete(messages).where(eq(messages.id, messageId));
+		await discardUnsavedMessage(db, messageId);
 		throw error;
 	}
 

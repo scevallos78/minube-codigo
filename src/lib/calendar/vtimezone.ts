@@ -1,4 +1,4 @@
-import { zonedDateFields } from "@mailflare/plugin-sdk/host/lib/time/utils";
+import { zonedDateFields } from "@/lib/time/utils";
 
 /** Years before and after the current one that every VTIMEZONE covers; a series' own start year is merged in on top. */
 const YEARS_BEFORE = 1;

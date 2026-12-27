@@ -2,10 +2,13 @@ import { and, eq, gt, inArray, isNotNull, lte, or, ne, isNull, sql } from "drizz
 import { getDb } from "@mailflare/plugin-sdk/host/db";
 import { calendarEventOverrides, calendarEvents, users } from "@mailflare/plugin-sdk/host/db/schema";
 import { isMissingColumnError } from "@mailflare/plugin-sdk/host/lib/database-errors";
+import { recipientInviteTimeZone } from "@mailflare/plugin-sdk/host/lib/calendar/invite-store";
+import { resolveLocale } from "@mailflare/plugin-sdk/host/lib/i18n/utils";
+import { sendNativeContent } from "@mailflare/plugin-sdk/host/lib/push/native";
 import { sendPushContent } from "@mailflare/plugin-sdk/host/lib/push/server";
 import { normalizeTimeZone } from "@mailflare/plugin-sdk/host/lib/time/utils";
 import { chunkIds } from "./chunks";
-import { MAX_REMINDER_MINUTES, REMINDER_GRACE_MS, dueReminderOccurrences, formatReminderBody } from "@mailflare/plugin-sdk/host/lib/calendar/reminder-utils";
+import { MAX_REMINDER_MINUTES, REMINDER_GRACE_MS, dueReminderOccurrences, formatReminderBody, privateReminderText } from "@mailflare/plugin-sdk/host/lib/calendar/reminder-utils";
 
 /** Events read per query; the run pages through all of them by id. */
 const REMINDER_BATCH = 500;
@@ -24,7 +27,7 @@ export async function runCalendarReminders(env: CloudflareEnv, now: Date): Promi
 		const db = getDb(env);
 		const horizon = new Date(now.getTime() + MAX_REMINDER_MINUTES * 60_000);
 		const page = (after: string) => db
-			.select({ event: calendarEvents })
+			.select({ event: calendarEvents, userZone: users.timeZone })
 			.from(calendarEvents)
 			// Accounts with Calendar hidden get no reminders: they cannot open the event anyway.
 			.innerJoin(users, and(eq(users.id, calendarEvents.userId), eq(users.calendarEnabled, true)))
@@ -38,6 +41,8 @@ export async function runCalendarReminders(env: CloudflareEnv, now: Date): Promi
 			.orderBy(calendarEvents.id)
 			.limit(REMINDER_BATCH);
 
+		// The cron has no request to read a language from, so reminders use the installation's.
+		const locale = resolveLocale(process.env.MAILFLARE_DEFAULT_LOCALE ?? "es");
 		let cursor = "";
 		for (let pageNumber = 1; ; pageNumber++) {
 			const rows = await page(cursor);
@@ -51,7 +56,7 @@ export async function runCalendarReminders(env: CloudflareEnv, now: Date): Promi
 					overridesById.set(row.eventId, list);
 				}
 			}
-			for (const { event } of rows) {
+			for (const { event, userZone } of rows) {
 				const due = dueReminderOccurrences(event, now, event.lastRemindedStart?.getTime() ?? 0, MAX_OCCURRENCES_PER_EVENT, overridesById.get(event.id));
 				if (!due.length) continue;
 
@@ -66,14 +71,22 @@ export async function runCalendarReminders(env: CloudflareEnv, now: Date): Promi
 					.returning({ id: calendarEvents.id });
 				if (!claimed.length) continue;
 
-				const zone = normalizeTimeZone(event.timeZone);
+				// An invitation carries the sender's zone, and an all-day event is midnight to midnight in its own.
+				const invited = event.inviteMessageId != null || event.responseStatus != null;
+				const zone = normalizeTimeZone(event.allDay ? event.timeZone : userZone ?? (invited ? await recipientInviteTimeZone(db, event.userId) : null) ?? event.timeZone);
+				const options = { locale, allDay: event.allDay, now };
 				for (const occurrence of due) {
-					await sendPushContent(env, [event.userId], {
-						title: event.title.slice(0, 180),
-						body: formatReminderBody(occurrence.start, zone, event.location),
-						tag: `calendar:${event.id}:${occurrence.start.getTime()}`,
-						url: "/calendar",
-					});
+					const tag = `calendar:${event.id}:${occurrence.start.getTime()}`;
+					const results = await Promise.allSettled([
+						sendPushContent(env, [event.userId], {
+							title: event.title.slice(0, 180),
+							body: formatReminderBody(occurrence.start, zone, event.location, options),
+							tag,
+							url: "/calendar",
+						}),
+						sendNativeContent(env, [event.userId], { ...privateReminderText(occurrence.start, zone, options), tag, url: "/calendar", channel: "calendario" }),
+					]);
+					for (const result of results) if (result.status === "rejected") console.error("Calendar reminder push failed", result.reason);
 				}
 			}
 			if (rows.length < REMINDER_BATCH) break;

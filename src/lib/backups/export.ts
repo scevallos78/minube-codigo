@@ -109,6 +109,11 @@ export const INTERNAL_TABLES = [
 	// let an already-used undo token be replayed, and the table is rewritten by
 	// the installation that owns the tokens.
 	"message_action_undo_claims",
+	// The mail archive must outlive every deletion, a restore included: restoring an older copy would rewind it, so a
+	// restore leaves it alone (its triggers file what the teardown removes). See docs/archivo-de-correos.md.
+	"mail_archive",
+	"mail_archive_attachments",
+	"mail_archive_mailboxes",
 ];
 
 /**

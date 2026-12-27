@@ -33,10 +33,10 @@ import { InviteResponseDialog } from "./invite-response-dialog";
 import { newVideoRequestId, useVideoCallsReady, VideoCallToggle } from "./video-call";
 import type { CalendarEvent, CalendarView, EventDragPreview, EventResizeEdge, EventResizeSession } from "./types";
 import {
-  addDays, addMonths, calendarAnchorDay, CALENDAR_END_HOUR, CALENDAR_HOUR_HEIGHT, CALENDAR_START_HOUR,
-  currentTimePosition, isPendingInvite, dateKey, defaultCalendarStart, dropStartForPosition, EVENT_COLOR_CLASSES, eventEndAfterMinutes, eventPosition, expandCalendarEvents,
+  addDays, addMonths, calendarAnchorDay, CALENDAR_END_HOUR, CALENDAR_HOUR_HEIGHT, CALENDAR_HOURS_WIDTH, CALENDAR_START_HOUR,
+  currentTimePosition, isPendingInvite, dateKey, defaultCalendarStart, dropStartForPosition, EVENT_COLOR_CLASSES, eventEndAfterMinutes, eventPosition, expandCalendarEvents, firstVisibleHour,
   formatEventRange, formatHour, formatLocalDateTime, toCalendarOverrides,
-  monthGridDates, PAST_EVENT_COLOR_CLASSES, rescheduleCalendarOccurrence, resizeEventTimes, startOfDay, startOfMonth, startOfWeek, WEEKDAY_OPTIONS,
+  monthGridDates, PAST_EVENT_COLOR_CLASSES, rescheduleCalendarOccurrence, resizeEventTimes, startOfDay, startOfMonth, startOfWeek, weekScrollLeft, WEEKDAY_OPTIONS,
   type CalendarOccurrenceOverride, type CalendarOccurrenceResponse, type CalendarOverridesInput,
 } from "./utils";
 import clsx from "clsx";
@@ -147,6 +147,9 @@ export default function CalendarPage() {
   const { minimal: sidebarMinimal, mobile } = useSidebar();
   const minimal = sidebarMinimal || mobile;
 
+  const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const hourScrolled = useRef(false);
+
   const now = new Date(currentTime);
   const todayTime = startOfDay(now).getTime();
   const today = useMemo(() => new Date(todayTime), [todayTime]);
@@ -171,6 +174,16 @@ export default function CalendarPage() {
     const interval = window.setInterval(() => setCurrentTime(Date.now()), 60_000);
     return () => window.clearInterval(interval);
   }, []);
+
+  // A phone fits three days of the week: start at the chosen one, not at Sunday. The hour is only set once, so moving between weeks keeps the scroll.
+  useEffect(() => {
+    const grid = gridScrollRef.current;
+    if (!grid || view === "month") return;
+    if (view === "week") grid.scrollLeft = weekScrollLeft(visibleDate, grid.scrollWidth);
+    if (hourScrolled.current) return;
+    hourScrolled.current = true;
+    grid.scrollTop = firstVisibleHour(new Date()) * CALENDAR_HOUR_HEIGHT;
+  }, [visibleDate, view]);
 
   useEffect(() => {
     if (!monthPickerOpen) return;
@@ -330,7 +343,8 @@ export default function CalendarPage() {
     const series = { ...(editing ?? {}), id: "ends-after", startsAt: start.toISOString(), endsAt: end.toISOString(), repeat, repeatDays: JSON.stringify(repeatDays), repeatInterval: interval, repeatWeekday: week == null ? null : weekday, repeatWeek: week, repeatAnchorDay: anchorDay, repeatUntil: null, rrule: null, excludedOccurrences: "[]", responseStatus: null } as unknown as CalendarEvent;
     const limit = new Date(start.getTime() + 400 * 366 * 86_400_000);
     const starts = expandCalendarEvents([series], start, limit).map((occurrence) => new Date(occurrence.startsAt));
-    return starts.length >= count ? new Date(starts[count - 1].getTime() + 1) : null;
+    // The end is exclusive and stored in whole seconds: a millisecond would be dropped and take the last date with it.
+    return starts.length >= count ? new Date(starts[count - 1].getTime() + 1000) : null;
   }
 
   async function addEvent() {
@@ -424,6 +438,8 @@ export default function CalendarPage() {
         (selectedMailbox ? `${selectedMailbox.localPart}@${selectedMailbox.hostname}` : "");
       const response = await authFetch(`/api/calendar/events/${id}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ effectiveFrom, from }) });
       if (response.ok) {
+        const result = (await response.json().catch(() => ({}))) as { inviteErrors?: string[] };
+        if (result.inviteErrors?.length) toast.error(t("calendar.inviteFailed"));
         setEventsVersion((version) => version + 1);
         setClosingEventEditor(true);
       } else {
@@ -534,6 +550,8 @@ export default function CalendarPage() {
         return;
       }
       saved = true;
+      const result = (await response.json().catch(() => ({}))) as { inviteErrors?: string[] };
+      if (result.inviteErrors?.length) toast.error(t("calendar.inviteFailed"));
       setEventsVersion((version) => version + 1);
     } catch {
       toast.error(t("calendar.updateTimeFailed"));
@@ -675,7 +693,7 @@ export default function CalendarPage() {
             <button type="button" aria-label={t(`calendar.nextView.${view}`)} onClick={() => setVisibleDate(view === "month" ? addMonths(visibleDate, 1) : addDays(visibleDate, view === "week" ? 7 : 1))} className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-neutral-600 hover:bg-neutral-50"><ChevronRight className="h-5 w-5" /></button>
             <button type="button" onClick={() => setVisibleDate(new Date())} className="h-10 rounded-full max-md:hidden bg-white px-4 text-sm font-medium text-neutral-700 hover:bg-neutral-50">{t("calendar.today")}</button>
             <div className="ml-1 flex items-center max-md:ml-0">
-              <Button disabled={pendingAction !== null} onClick={() => openNewEvent()} className={clsx("h-10 rounded-l-full rounded-r-none bg-blue-600 pl-4 pr-3 text-white hover:bg-blue-500")}><Plus className="h-5 w-5" />{t("calendar.newEvent")}</Button>
+              <Button disabled={pendingAction !== null} onClick={() => openNewEvent()} className={clsx("h-10 rounded-l-full rounded-r-none bg-blue-600 pl-4 pr-3 text-white hover:bg-blue-500")}><Plus className="h-5 w-5" /><span className="max-md:sr-only">{t("calendar.newEvent")}</span></Button>
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
                   <button type="button" aria-label={t("calendar.options")} className="flex h-10 w-9 items-center justify-center rounded-l-none rounded-r-full border-l border-white/40 bg-blue-600 text-white hover:bg-blue-500"><ChevronDown className="h-5 w-5" /></button>
@@ -698,14 +716,14 @@ export default function CalendarPage() {
       <UpcomingSidebar events={events} onSelect={editEvent} />
 
       <section aria-busy={loading} className="min-h-0 min-w-0 flex-1 rounded-t-3xl bg-white flex flex-col overflow-hidden">
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
+        <div ref={gridScrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
           {view === "month" ? (
             <MonthGrid month={visibleDate} today={today} events={events} currentTime={currentTime}
               onSelectDay={(day) => openNewEvent(day)} onOpenDay={(day) => { setVisibleDate(day); setView("day"); }} onEdit={onEditEvent} />
           ) : (
           <div className={clsx("w-full", view === "week" ? "min-w-190" : "min-w-90")}>
-            <div className="sticky top-0 z-30 grid h-14 border-b border-neutral-200 bg-white" style={{ gridTemplateColumns: `64px repeat(${days.length}, minmax(0, 1fr))` }}>
-              <div />
+            <div className="sticky top-0 z-40 grid h-14 border-b border-neutral-200 bg-white" style={{ gridTemplateColumns: `${CALENDAR_HOURS_WIDTH}px repeat(${days.length}, minmax(0, 1fr))` }}>
+              <div className="sticky left-0 z-10 bg-white" />
               {days.map((day) => (
                 <div key={dateKey(day)} className={`border-l border-neutral-100 px-3 py-2 text-xs ${dateKey(day) === dateKey(today) ? "text-blue-700" : "text-neutral-700"}`}>
                   {formatUserDate(day, { weekday: "short" })}
@@ -715,8 +733,8 @@ export default function CalendarPage() {
                 </div>
               ))}
             </div>
-          <div className="grid" style={{ gridTemplateColumns: `64px repeat(${days.length}, minmax(0, 1fr))`, height: (CALENDAR_END_HOUR - CALENDAR_START_HOUR) * CALENDAR_HOUR_HEIGHT }}>
-            <div className="relative">
+          <div className="grid" style={{ gridTemplateColumns: `${CALENDAR_HOURS_WIDTH}px repeat(${days.length}, minmax(0, 1fr))`, height: (CALENDAR_END_HOUR - CALENDAR_START_HOUR) * CALENDAR_HOUR_HEIGHT }}>
+            <div className="sticky left-0 z-35 bg-white">
               {Array.from({ length: CALENDAR_END_HOUR - CALENDAR_START_HOUR }, (_, index) => (
                 <span key={index} className={`absolute right-3 text-xs text-neutral-700 ${index === 0 ? "" : "-translate-y-1/2"}`} style={{ top: index * CALENDAR_HOUR_HEIGHT }}>{index % 2 == 0 ? null : formatHour(CALENDAR_START_HOUR + index)}</span>
               ))}

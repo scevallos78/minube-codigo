@@ -7,6 +7,7 @@ const staticRouteTitles: Array<[string, TranslationKey]> = [
 	["/mailboxes", "admin.nav.mailboxes"],
 	["/consola", "admin.nav.domains"],
 	["/routing", "admin.nav.routing"],
+	["/archive", "admin.nav.archive"],
 	["/webhooks", "admin.nav.webhooks"],
 	["/plugins", "admin.nav.plugins"],
 	["/spam-filter", "admin.nav.spamFilter"],

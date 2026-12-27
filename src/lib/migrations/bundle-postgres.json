@@ -819,6 +819,33 @@
         "ALTER TABLE domain_subscriptions ENABLE ROW LEVEL SECURITY;",
         "CREATE POLICY suscripciones_select ON domain_subscriptions FOR SELECT TO authenticated\n\tUSING (app.es_admin_de(domain_id));"
       ]
+    },
+    {
+      "name": "0049_mail_archive.sql",
+      "statements": [
+        "CREATE TABLE mail_archive_mailboxes (\n\tmailbox_id text PRIMARY KEY NOT NULL,\n\tdomain_id text,\n\taddress text NOT NULL,\n\ttype text NOT NULL,\n\towner_user_id text,\n\towner_name text,\n\towner_email text,\n\tcreated_at bigint NOT NULL,\n\tdeleted_at bigint\n);",
+        "CREATE TABLE mail_archive (\n\tid text PRIMARY KEY NOT NULL,\n\tmailbox_id text,\n\tuser_id text NOT NULL,\n\tdomain_id text,\n\tdirection text NOT NULL,\n\tprovider_message_id text,\n\tthread_id text,\n\tfrom_addr text NOT NULL,\n\tto_addr text NOT NULL,\n\tcc_addr text,\n\tbcc_addr text,\n\treply_to text,\n\tsubject text,\n\tsnippet text,\n\ttext_body text,\n\thtml_body text,\n\traw_r2_key text,\n\tstatus text NOT NULL,\n\tcreated_at bigint NOT NULL,\n\tdeleted_at bigint NOT NULL\n);",
+        "CREATE TABLE mail_archive_attachments (\n\tid text PRIMARY KEY NOT NULL,\n\tmessage_id text NOT NULL,\n\tfilename text NOT NULL,\n\tcontent_type text NOT NULL,\n\tsize bigint NOT NULL,\n\tdisposition text NOT NULL,\n\tcontent_id text,\n\tr2_key text NOT NULL,\n\tcreated_at bigint NOT NULL,\n\tdeleted_at bigint NOT NULL\n);",
+        "CREATE INDEX mail_archive_created_idx ON mail_archive (created_at, id);",
+        "CREATE INDEX mail_archive_mailbox_idx ON mail_archive (mailbox_id, created_at);",
+        "CREATE INDEX mail_archive_raw_key_idx ON mail_archive (raw_r2_key);",
+        "CREATE INDEX mail_archive_attachments_message_idx ON mail_archive_attachments (message_id);",
+        "CREATE INDEX mail_archive_attachments_key_idx ON mail_archive_attachments (r2_key);",
+        "ALTER TABLE mail_archive_mailboxes ENABLE ROW LEVEL SECURITY;",
+        "ALTER TABLE mail_archive ENABLE ROW LEVEL SECURITY;",
+        "ALTER TABLE mail_archive_attachments ENABLE ROW LEVEL SECURITY;",
+        "INSERT INTO mail_archive_mailboxes (mailbox_id, domain_id, address, type, owner_user_id, owner_name, owner_email, created_at)\nSELECT m.id, m.domain_id, m.local_part || '@' || d.hostname, m.type, m.user_id, u.name, u.email, m.created_at FROM mailboxes m JOIN domains d ON d.id = m.domain_id LEFT JOIN users u ON u.id = m.user_id;",
+        "CREATE FUNCTION app.archivar_mensaje() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$\nBEGIN\n\tIF NOT OLD.private_draft AND OLD.status NOT IN ('draft', 'template') THEN\n\tINSERT INTO mail_archive (id, mailbox_id, user_id, domain_id, direction, provider_message_id, thread_id, from_addr, to_addr, cc_addr, bcc_addr, reply_to, subject, snippet, text_body, html_body, raw_r2_key, status, created_at, deleted_at)\n\tSELECT OLD.id, OLD.mailbox_id, OLD.user_id, OLD.domain_id, OLD.direction, OLD.provider_message_id, OLD.thread_id, OLD.from_addr, OLD.to_addr, OLD.cc_addr, OLD.bcc_addr, OLD.reply_to, OLD.subject, OLD.snippet, OLD.text_body, OLD.html_body, OLD.raw_r2_key, OLD.status, OLD.created_at, extract(epoch from now())::bigint\n\tON CONFLICT (id) DO UPDATE SET mailbox_id = coalesce(excluded.mailbox_id, mail_archive.mailbox_id), status = excluded.status, deleted_at = excluded.deleted_at;\n\tINSERT INTO mail_archive_attachments (id, message_id, filename, content_type, size, disposition, content_id, r2_key, created_at, deleted_at)\n\tSELECT a.id, a.message_id, a.filename, a.content_type, a.size, a.disposition, a.content_id, a.r2_key, a.created_at, extract(epoch from now())::bigint FROM message_attachments a WHERE a.message_id = OLD.id ON CONFLICT (id) DO NOTHING;\n\tEND IF;\n\tIF TG_OP = 'DELETE' THEN RETURN OLD; END IF;\n\tRETURN NEW;\nEND;\n$$;",
+        "CREATE TRIGGER messages_archivar_bd BEFORE DELETE ON messages\nFOR EACH ROW EXECUTE FUNCTION app.archivar_mensaje();",
+        "CREATE TRIGGER messages_archivar_sin_buzon AFTER UPDATE OF mailbox_id ON messages\nFOR EACH ROW WHEN (OLD.mailbox_id IS NOT NULL AND NEW.mailbox_id IS NULL) EXECUTE FUNCTION app.archivar_mensaje();",
+        "CREATE FUNCTION app.archivar_adjunto() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$\nBEGIN\n\tINSERT INTO mail_archive_attachments (id, message_id, filename, content_type, size, disposition, content_id, r2_key, created_at, deleted_at)\n\tSELECT OLD.id, OLD.message_id, OLD.filename, OLD.content_type, OLD.size, OLD.disposition, OLD.content_id, OLD.r2_key, OLD.created_at, extract(epoch from now())::bigint FROM messages m WHERE m.id = OLD.message_id AND NOT m.private_draft AND m.status NOT IN ('draft', 'template') ON CONFLICT (id) DO NOTHING;\n\tRETURN OLD;\nEND;\n$$;",
+        "CREATE TRIGGER message_attachments_archivar_bd BEFORE DELETE ON message_attachments\nFOR EACH ROW EXECUTE FUNCTION app.archivar_adjunto();",
+        "CREATE FUNCTION app.archivar_buzon() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$\nBEGIN\n\tIF TG_OP = 'DELETE' THEN\n\t\tUPDATE mail_archive_mailboxes SET deleted_at = extract(epoch from now())::bigint WHERE mailbox_id = OLD.id;\n\t\tRETURN OLD;\n\tEND IF;\n\tINSERT INTO mail_archive_mailboxes (mailbox_id, domain_id, address, type, owner_user_id, owner_name, owner_email, created_at)\nSELECT m.id, m.domain_id, m.local_part || '@' || d.hostname, m.type, m.user_id, u.name, u.email, m.created_at FROM mailboxes m JOIN domains d ON d.id = m.domain_id LEFT JOIN users u ON u.id = m.user_id WHERE m.id = NEW.id\n\tON CONFLICT (mailbox_id) DO UPDATE SET domain_id = excluded.domain_id, address = excluded.address, type = excluded.type, owner_user_id = excluded.owner_user_id, owner_name = excluded.owner_name, owner_email = excluded.owner_email, deleted_at = NULL;\n\tRETURN NEW;\nEND;\n$$;",
+        "CREATE TRIGGER mailboxes_archivar AFTER INSERT OR UPDATE OF user_id, domain_id, local_part, type OR DELETE ON mailboxes\nFOR EACH ROW EXECUTE FUNCTION app.archivar_buzon();",
+        "CREATE FUNCTION app.archivar_dueno() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$\nBEGIN\n\tUPDATE mail_archive_mailboxes SET owner_name = NEW.name, owner_email = NEW.email WHERE owner_user_id = NEW.id;\n\tRETURN NEW;\nEND;\n$$;",
+        "CREATE TRIGGER users_archivar_dueno AFTER UPDATE OF name, email ON users\nFOR EACH ROW EXECUTE FUNCTION app.archivar_dueno();",
+        "REVOKE ALL ON FUNCTION app.archivar_mensaje(), app.archivar_adjunto(), app.archivar_buzon(), app.archivar_dueno() FROM PUBLIC;"
+      ]
     }
   ]
 }

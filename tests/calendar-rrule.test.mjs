@@ -165,13 +165,13 @@ test("legacyRepeatFor maps what the legacy columns express and refuses the rest"
 	assert.equal(legacyRepeatFor("FREQ=MONTHLY", new Date("2026-01-31T09:00:00Z"), "UTC"), null, "RFC skips short months, the legacy repeat clamps");
 	for (const rule of ["FREQ=WEEKLY;INTERVAL=2", "FREQ=MONTHLY;BYDAY=2TU", "FREQ=YEARLY", "FREQ=DAILY;BYHOUR=9", "FREQ=WEEKLY;COUNT=500"]) assert.equal(legacyRepeatFor(rule, mon, "UTC"), null, rule);
 	const counted = legacyRepeatFor("FREQ=DAILY;COUNT=3", mon, "UTC");
-	assert.equal(counted.repeatUntil.toISOString(), "2026-01-07T09:00:00.001Z");
+	assert.equal(counted.repeatUntil.toISOString(), "2026-01-07T09:00:01.000Z");
 });
 
 test("legacyRepeatFor takes repeatUntil from UNTIL, however far, and refuses a COUNT it cannot compare", () => {
 	const mon = new Date("2026-01-05T09:00:00Z");
 	// 400 daily instants end in February 2027; UNTIL is in 2100, so the end must come from UNTIL, not from the compared prefix.
-	assert.equal(legacyRepeatFor("FREQ=DAILY;UNTIL=21000101T000000Z", mon, "UTC").repeatUntil.toISOString(), "2100-01-01T00:00:00.001Z");
+	assert.equal(legacyRepeatFor("FREQ=DAILY;UNTIL=21000101T000000Z", mon, "UTC").repeatUntil.toISOString(), "2100-01-01T00:00:01.000Z");
 	assert.equal(legacyRepeatFor("FREQ=WEEKLY;UNTIL=20300101", mon, "UTC").repeatUntil.toISOString(), "2030-01-02T00:00:00.000Z", "a date UNTIL ends after that whole day");
 	assert.equal(legacyRepeatFor("FREQ=WEEKLY;UNTIL=20300101", mon, "Europe/Berlin").repeatUntil.toISOString(), "2030-01-01T23:00:00.000Z");
 	assert.equal(legacyRepeatFor("FREQ=DAILY;COUNT=400", mon, "UTC").repeat, "daily");

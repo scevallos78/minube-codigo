@@ -4,7 +4,7 @@ import { apiKeys, mcpKeyMailboxes, pushDevices, users } from "@/db/schema";
 import { newId } from "@/lib/ids";
 import type { NewMessageNotification } from "@/lib/realtime/types";
 import { encryptPreview, importApnsKey, signApnsJwt } from "./native-crypto";
-import { buildFcmMessage, fcmAccessToken, fcmConfig, sendFcm } from "./fcm";
+import { buildFcmContent, buildFcmMessage, fcmAccessToken, fcmConfig, sendFcm } from "./fcm";
 import { isRelayHandle, relayBaseUrl, sendViaRelay } from "./relay";
 
 /**
@@ -95,25 +95,67 @@ export async function buildApnsPayload(device: { publicKey: string | null; previ
 	};
 }
 
-/** Sends a new-message push to every registered device of `userIds`. Expired tokens are dropped. */
-export async function sendNativePush(env: CloudflareEnv, userIds: string[], message: NewMessageNotification): Promise<void> {
-	if (userIds.length === 0) return;
-	const db = getDb(env);
-	const registered = await db
+/** A push that is not a message, such as a calendar reminder. Its text travels readable through Apple and Google: never put the user's content in it. */
+export type NativePushContent = { title: string; body: string; tag: string; url: string; channel: "calendario" };
+
+/** The APNs JSON for a content push. */
+export function buildApnsContent(accountId: string, content: NativePushContent) {
+	return {
+		aps: { alert: { title: content.title, body: content.body }, sound: "default", "thread-id": content.channel },
+		mf: { v: 1, accountId, url: content.url },
+	};
+}
+
+type RegisteredDevice = typeof pushDevices.$inferSelect & { mailboxScoped: boolean };
+
+async function registeredDevices(env: CloudflareEnv, userIds: string[]): Promise<RegisteredDevice[]> {
+	return getDb(env)
 		.select({ ...getTableColumns(pushDevices), mailboxScoped: apiKeys.mailboxScopeEnabled })
 		.from(pushDevices)
 		.innerJoin(users, eq(pushDevices.userId, users.id))
 		.innerJoin(apiKeys, eq(pushDevices.apiKeyId, apiKeys.id))
 		.where(and(inArray(pushDevices.userId, userIds), eq(users.disabled, false), isNull(users.deletedAt)));
+}
+
+/** Sends a new-message push to every registered device of `userIds`. Expired tokens are dropped. */
+export async function sendNativePush(env: CloudflareEnv, userIds: string[], message: NewMessageNotification): Promise<void> {
+	if (userIds.length === 0) return;
+	const registered = await registeredDevices(env, userIds);
 	// A key limited to some mailboxes is told about mail in those only.
 	const allowedKeys = registered.some((device) => device.mailboxScoped)
-		? new Set((await db.select({ keyId: mcpKeyMailboxes.keyId }).from(mcpKeyMailboxes).where(eq(mcpKeyMailboxes.mailboxId, message.mailboxId))).map((row) => row.keyId))
+		? new Set((await getDb(env).select({ keyId: mcpKeyMailboxes.keyId }).from(mcpKeyMailboxes).where(eq(mcpKeyMailboxes.mailboxId, message.mailboxId))).map((row) => row.keyId))
 		: null;
 	const devices = registered.filter((device) => !device.mailboxScoped || allowedKeys?.has(device.apiKeyId));
 	if (devices.length === 0) {
 		console.info(`Native push: no registered devices for ${userIds.length} user(s)`);
 		return;
 	}
+	await deliverToDevices(env, devices, {
+		collapseId: message.messageId.slice(0, 64),
+		fcm: (device) => buildFcmMessage(device.token, device.userId, message, ALERT),
+		apns: (device) => buildApnsPayload(device, device.clientRef ?? device.userId, message),
+	});
+}
+
+/** Sends a content push to every registered device of `userIds`, except keys limited to some mailboxes, which are told about mail only. */
+export async function sendNativeContent(env: CloudflareEnv, userIds: string[], content: NativePushContent): Promise<void> {
+	if (userIds.length === 0) return;
+	const devices = (await registeredDevices(env, userIds)).filter((device) => !device.mailboxScoped);
+	if (devices.length === 0) return;
+	await deliverToDevices(env, devices, {
+		collapseId: content.tag.slice(0, 64),
+		fcm: (device) => buildFcmContent(device.token, device.userId, content),
+		apns: (device) => buildApnsContent(device.clientRef ?? device.userId, content),
+	});
+}
+
+type DevicePayloads = {
+	collapseId: string;
+	fcm: (device: RegisteredDevice) => unknown;
+	apns: (device: RegisteredDevice) => object | Promise<object>;
+};
+
+async function deliverToDevices(env: CloudflareEnv, devices: RegisteredDevice[], { collapseId, fcm, apns }: DevicePayloads): Promise<void> {
 	const config = apnsConfig(env);
 	const relay = relayBaseUrl(env);
 	let apnsToken: string | null = null;
@@ -141,7 +183,7 @@ export async function sendNativePush(env: CloudflareEnv, userIds: string[], mess
 					console.warn("Native push skipped: no usable FCM_SERVICE_ACCOUNT for an Android device");
 					return;
 				}
-				const result = await sendFcm(google, fcmToken, buildFcmMessage(device.token, device.userId, message, ALERT));
+				const result = await sendFcm(google, fcmToken, fcm(device));
 				if (result.kind === "sent") console.info(`FCM push sent (topic ${device.topic})`);
 				else if (result.kind === "gone") {
 					console.warn(`FCM dropped a device (${result.status}, topic ${device.topic})`);
@@ -149,8 +191,7 @@ export async function sendNativePush(env: CloudflareEnv, userIds: string[], mess
 				} else console.warn(`FCM push failed (${result.status})`);
 				return;
 			}
-			const payload = await buildApnsPayload(device, device.clientRef ?? device.userId, message);
-			const collapseId = message.messageId.slice(0, 64);
+			const payload = await apns(device);
 			if (isRelayHandle(device.token)) {
 				if (!relay) {
 					console.warn("Native push skipped: a device registered through a push relay but APNS_RELAY_URL is not set");
@@ -198,5 +239,5 @@ export async function sendNativePush(env: CloudflareEnv, userIds: string[], mess
 	for (const result of results) {
 		if (result.status === "rejected") console.error("Native push errored", result.reason);
 	}
-	if (stale.length) await db.delete(pushDevices).where(inArray(pushDevices.id, stale));
+	if (stale.length) await getDb(env).delete(pushDevices).where(inArray(pushDevices.id, stale));
 }

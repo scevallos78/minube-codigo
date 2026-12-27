@@ -3,6 +3,7 @@ import { supabaseRealtimeNamespace } from "@/lib/supabase/realtime";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getDatabaseConfig, withDatabase } from "@/db/with-database";
+import { withMailArchive } from "@/lib/mail-archive/retention";
 import { withStorage } from "@/lib/storage";
 import { openFileBucket } from "./file-bucket";
 import { mailerConfigFromEnv, openMailer, type Mailer } from "./mailer";
@@ -114,7 +115,7 @@ export function createNodeRuntime(): NodeRuntime {
 		FCM_SERVICE_ACCOUNT: optional("FCM_SERVICE_ACCOUNT"),
 		APNS_RELAY_URL: optional("APNS_RELAY_URL"),
 	} as unknown as CloudflareEnv;
-	const storageEnv = withDatabase(withStorage(env));
+	const storageEnv = withMailArchive(withDatabase(withStorage(env)));
 	realtime.bindEnv(storageEnv);
 
 	return {

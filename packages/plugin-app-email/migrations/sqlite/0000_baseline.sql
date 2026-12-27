@@ -492,4 +492,47 @@ CREATE TRIGGER `jmap_changes_mailboxes_au` AFTER UPDATE ON `mailboxes` BEGIN
 	INSERT INTO jmap_changes (mailbox_id, object_type, object_id, change) VALUES (NEW.id, 'mailbox', NEW.id, 'updated');
 END
 --> statement-breakpoint
+CREATE TRIGGER messages_archivar_bd BEFORE DELETE ON messages WHEN OLD.private_draft = 0 AND OLD.status NOT IN ('draft', 'template')
+BEGIN
+	INSERT INTO mail_archive (id, mailbox_id, user_id, domain_id, direction, provider_message_id, thread_id, from_addr, to_addr, cc_addr, bcc_addr, reply_to, subject, snippet, text_body, html_body, raw_r2_key, status, created_at, deleted_at)
+	SELECT OLD.id, OLD.mailbox_id, OLD.user_id, OLD.domain_id, OLD.direction, OLD.provider_message_id, OLD.thread_id, OLD.from_addr, OLD.to_addr, OLD.cc_addr, OLD.bcc_addr, OLD.reply_to, OLD.subject, OLD.snippet, OLD.text_body, OLD.html_body, OLD.raw_r2_key, OLD.status, OLD.created_at, unixepoch() WHERE true
+	ON CONFLICT (id) DO UPDATE SET mailbox_id = coalesce(excluded.mailbox_id, mail_archive.mailbox_id), status = excluded.status, deleted_at = excluded.deleted_at;
+	INSERT INTO mail_archive_attachments (id, message_id, filename, content_type, size, disposition, content_id, r2_key, created_at, deleted_at)
+	SELECT a.id, a.message_id, a.filename, a.content_type, a.size, a.disposition, a.content_id, a.r2_key, a.created_at, unixepoch() FROM message_attachments a WHERE a.message_id = OLD.id ON CONFLICT (id) DO NOTHING;
+END
+--> statement-breakpoint
+CREATE TRIGGER messages_archivar_sin_buzon AFTER UPDATE OF mailbox_id ON messages WHEN OLD.mailbox_id IS NOT NULL AND NEW.mailbox_id IS NULL AND OLD.private_draft = 0 AND OLD.status NOT IN ('draft', 'template')
+BEGIN
+	INSERT INTO mail_archive (id, mailbox_id, user_id, domain_id, direction, provider_message_id, thread_id, from_addr, to_addr, cc_addr, bcc_addr, reply_to, subject, snippet, text_body, html_body, raw_r2_key, status, created_at, deleted_at)
+	SELECT OLD.id, OLD.mailbox_id, OLD.user_id, OLD.domain_id, OLD.direction, OLD.provider_message_id, OLD.thread_id, OLD.from_addr, OLD.to_addr, OLD.cc_addr, OLD.bcc_addr, OLD.reply_to, OLD.subject, OLD.snippet, OLD.text_body, OLD.html_body, OLD.raw_r2_key, OLD.status, OLD.created_at, unixepoch() WHERE true
+	ON CONFLICT (id) DO UPDATE SET mailbox_id = coalesce(excluded.mailbox_id, mail_archive.mailbox_id), status = excluded.status, deleted_at = excluded.deleted_at;
+	INSERT INTO mail_archive_attachments (id, message_id, filename, content_type, size, disposition, content_id, r2_key, created_at, deleted_at)
+	SELECT a.id, a.message_id, a.filename, a.content_type, a.size, a.disposition, a.content_id, a.r2_key, a.created_at, unixepoch() FROM message_attachments a WHERE a.message_id = OLD.id ON CONFLICT (id) DO NOTHING;
+END
+--> statement-breakpoint
+CREATE TRIGGER message_attachments_archivar_bd BEFORE DELETE ON message_attachments
+BEGIN
+	INSERT INTO mail_archive_attachments (id, message_id, filename, content_type, size, disposition, content_id, r2_key, created_at, deleted_at)
+	SELECT OLD.id, OLD.message_id, OLD.filename, OLD.content_type, OLD.size, OLD.disposition, OLD.content_id, OLD.r2_key, OLD.created_at, unixepoch() FROM messages m WHERE m.id = OLD.message_id AND m.private_draft = 0 AND m.status NOT IN ('draft', 'template') ON CONFLICT (id) DO NOTHING;
+END
+--> statement-breakpoint
+CREATE TRIGGER mailboxes_archivar_ai AFTER INSERT ON mailboxes
+BEGIN
+	INSERT INTO mail_archive_mailboxes (mailbox_id, domain_id, address, type, owner_user_id, owner_name, owner_email, created_at)
+SELECT m.id, m.domain_id, m.local_part || '@' || d.hostname, m.type, m.user_id, u.name, u.email, m.created_at FROM mailboxes m JOIN domains d ON d.id = m.domain_id LEFT JOIN users u ON u.id = m.user_id WHERE m.id = NEW.id
+	ON CONFLICT (mailbox_id) DO UPDATE SET domain_id = excluded.domain_id, address = excluded.address, type = excluded.type, owner_user_id = excluded.owner_user_id, owner_name = excluded.owner_name, owner_email = excluded.owner_email, deleted_at = NULL;
+END
+--> statement-breakpoint
+CREATE TRIGGER mailboxes_archivar_au AFTER UPDATE OF user_id, domain_id, local_part, type ON mailboxes
+BEGIN
+	INSERT INTO mail_archive_mailboxes (mailbox_id, domain_id, address, type, owner_user_id, owner_name, owner_email, created_at)
+SELECT m.id, m.domain_id, m.local_part || '@' || d.hostname, m.type, m.user_id, u.name, u.email, m.created_at FROM mailboxes m JOIN domains d ON d.id = m.domain_id LEFT JOIN users u ON u.id = m.user_id WHERE m.id = NEW.id
+	ON CONFLICT (mailbox_id) DO UPDATE SET domain_id = excluded.domain_id, address = excluded.address, type = excluded.type, owner_user_id = excluded.owner_user_id, owner_name = excluded.owner_name, owner_email = excluded.owner_email, deleted_at = NULL;
+END
+--> statement-breakpoint
+CREATE TRIGGER mailboxes_archivar_ad AFTER DELETE ON mailboxes
+BEGIN
+	UPDATE mail_archive_mailboxes SET deleted_at = unixepoch() WHERE mailbox_id = OLD.id;
+END
+--> statement-breakpoint
 INSERT OR IGNORE INTO "jmap_change_floor" ("id", "seq") VALUES (1, 0)

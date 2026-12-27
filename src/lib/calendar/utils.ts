@@ -1,4 +1,6 @@
 import { escapeIcsText, formatIcsUtc, isIcsAddress, joinIcsLines } from "./ics";
+import { normalizeTimeZone, zonedDateFields } from "../time/utils";
+import { buildVtimezone } from "./vtimezone";
 
 type CalendarInvitationInput = {
 	title: string;
@@ -33,13 +35,19 @@ type CalendarInvitationInput = {
 	/** Weekday (0-6) and week (1-5, -1 = last) of an nth-weekday monthly repeat. */
 	repeatWeekday?: number | null;
 	repeatWeek?: number | null;
-	/** Starts (epoch ms) of cancelled occurrences; written as EXDATE in UTC. */
+	/** Starts (epoch ms) of cancelled occurrences; written as EXDATE. */
 	excludedOccurrences?: number[];
-	/** Moved or added occurrences; each becomes a VEVENT with RECURRENCE-ID in UTC. */
+	/** Moved or added occurrences; each becomes a VEVENT with RECURRENCE-ID. */
 	overrides?: { recurrenceId: Date; startsAt: Date; endsAt: Date }[];
 };
 
 const INVITE_BYDAY = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+
+/** A month without the 29th to 31st uses its last day here, while a plain BYMONTHDAY=31 skips it (as in the calendar feed). */
+function monthDayRule(day: number): string {
+	if (day < 29) return `BYMONTHDAY=${day}`;
+	return `BYMONTHDAY=${Array.from({ length: day - 27 }, (_, index) => 28 + index).join(",")};BYSETPOS=-1`;
+}
 
 function invitationRecurrenceRule(input: CalendarInvitationInput): string | null {
 	if (!input.repeat || input.repeat === "none") return null;
@@ -53,7 +61,7 @@ function invitationRecurrenceRule(input: CalendarInvitationInput): string | null
 	else if (input.repeat === "monthly") {
 		parts.push("FREQ=MONTHLY");
 		if (input.repeatWeekday != null && input.repeatWeek != null && Number.isInteger(input.repeatWeekday) && input.repeatWeekday >= 0 && input.repeatWeekday <= 6 && Number.isInteger(input.repeatWeek) && ((input.repeatWeek >= 1 && input.repeatWeek <= 5) || input.repeatWeek === -1)) parts.push(`BYDAY=${input.repeatWeek}${INVITE_BYDAY[input.repeatWeekday]}`);
-		else if (input.repeatAnchorDay) parts.push(`BYMONTHDAY=${input.repeatAnchorDay}`);
+		else if (input.repeatAnchorDay) parts.push(monthDayRule(input.repeatAnchorDay));
 	} else {
 		const days = [...new Set((input.repeatDays ?? []).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b);
 		if (!days.length) return null;
@@ -70,21 +78,39 @@ function icsDateIn(value: Date, timeZone: string | null | undefined): string {
 	return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(value).replace(/-/g, "");
 }
 
+function icsLocalTime(value: Date, timeZone: string): string {
+	return formatIcsUtc(zonedDateFields(value, timeZone)).replace(/Z$/, "");
+}
+
+/**
+ * The zone the times of a repeating invitation are written in, null for UTC. A rule is read in the zone of its DTSTART:
+ * in UTC an evening event falls on the next weekday, and its hour moves with daylight saving.
+ */
+function seriesZone(input: CalendarInvitationInput, rule: string | null): string | null {
+	if (!rule || input.allDay) return null;
+	const zone = normalizeTimeZone(input.timeZone);
+	return zone === "UTC" ? null : zone;
+}
+
 export function createCalendarInvitation(input: CalendarInvitationInput): ArrayBuffer {
 	const allDay = input.allDay === true;
-	const dateTime = (name: string, value: Date) => (allDay ? `${name};VALUE=DATE:${icsDateIn(value, input.timeZone)}` : `${name}:${formatIcsUtc(value)}`);
+	const rule = invitationRecurrenceRule(input);
+	const zone = seriesZone(input, rule);
+	const dateTime = (name: string, value: Date) => {
+		if (allDay) return `${name};VALUE=DATE:${icsDateIn(value, input.timeZone)}`;
+		return zone ? `${name};TZID=${zone}:${icsLocalTime(value, zone)}` : `${name}:${formatIcsUtc(value)}`;
+	};
 	const organizer = input.method !== "PUBLISH" && input.organizer && isIcsAddress(input.organizer) ? input.organizer : null;
 	const sequence = Number.isSafeInteger(input.sequence) && (input.sequence as number) >= 0 ? (input.sequence as number) : 0;
 	const stamp = formatIcsUtc(new Date());
-	const rule = invitationRecurrenceRule(input);
 	const excluded = [...new Set((input.excludedOccurrences ?? []).filter((ms) => Number.isSafeInteger(ms) && ms >= 0))].sort((a, b) => a - b);
 	const organizerLine = organizer ? [`ORGANIZER:mailto:${organizer}`] : [];
 	const attendeeLines = organizer ? (input.attendees ?? []).filter((address) => isIcsAddress(address)).map((address) => `ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${address}`) : [];
-	const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mailflare//Calendar//EN", "CALSCALE:GREGORIAN", `METHOD:${input.method ?? "REQUEST"}`, "BEGIN:VEVENT", `UID:${input.uid}@mailflare`, `DTSTAMP:${stamp}`, `SEQUENCE:${sequence}`, dateTime("DTSTART", input.startsAt), dateTime("DTEND", input.endsAt), `SUMMARY:${escapeIcsText(input.title)}`, `DESCRIPTION:${escapeIcsText(input.description)}`, `LOCATION:${escapeIcsText(input.location)}`,
+	const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mailflare//Calendar//EN", "CALSCALE:GREGORIAN", `METHOD:${input.method ?? "REQUEST"}`, ...(zone ? buildVtimezone(zone, zonedDateFields(input.startsAt, zone).getUTCFullYear()) : []), "BEGIN:VEVENT", `UID:${input.uid}@mailflare`, `DTSTAMP:${stamp}`, `SEQUENCE:${sequence}`, dateTime("DTSTART", input.startsAt), dateTime("DTEND", input.endsAt), `SUMMARY:${escapeIcsText(input.title)}`, `DESCRIPTION:${escapeIcsText(input.description)}`, `LOCATION:${escapeIcsText(input.location)}`,
 		...(organizerLine),
 		...attendeeLines,
 		...(rule ? [rule] : []),
-		...(excluded.length ? [`${allDay ? "EXDATE;VALUE=DATE" : "EXDATE"}:${excluded.map((ms) => (allDay ? icsDateIn(new Date(ms), input.timeZone) : formatIcsUtc(new Date(ms)))).join(",")}`] : []),
+		...(excluded.length ? [`${allDay ? "EXDATE;VALUE=DATE" : zone ? `EXDATE;TZID=${zone}` : "EXDATE"}:${excluded.map((ms) => (allDay ? icsDateIn(new Date(ms), input.timeZone) : zone ? icsLocalTime(new Date(ms), zone) : formatIcsUtc(new Date(ms)))).join(",")}`] : []),
 		// One best-effort reminder; -PTnM is always a valid DURATION, so large offsets stay in minutes.
 		...(input.reminderMinutes != null ? ["BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${escapeIcsText(input.title)}`, `TRIGGER:-PT${input.reminderMinutes}M`, "END:VALARM"] : []),
 		"END:VEVENT"];

@@ -29,15 +29,17 @@ Sin estas claves la app funciona igual y no pide permiso de avisos.
 |---|---|---|
 | iPhone | Apple Developer → Keys → clave con «Apple Push Notifications service» | Vercel: `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY` |
 | Android | Firebase → proyecto con la app `biz.minube.app` → Cuentas de servicio | Vercel: `FCM_SERVICE_ACCOUNT` (el JSON completo) |
-| Android | Firebase → la misma app → `google-services.json` | `mobile/android/app/google-services.json` antes de compilar |
+| Android | Firebase → la misma app → `google-services.json` | GitHub: secreto `GOOGLE_SERVICES_JSON` (el JSON completo) |
 
-El aviso solo dice que llegó un correo: nunca lleva remitente ni asunto.
+La versión 1.0.0 de Android se compiló sin Firebase, y registrar el teléfono la cerraría. Por eso `mobile/scripts/activar-avisos-android.mjs` pone Firebase y agrega `MinubeAvisos/1` a la marca del navegador: la web solo registra un Android con esa marca y a los demás les pide actualizar. Para compilar en local con avisos: `GOOGLE_SERVICES_JSON="$(cat google-services.json)" node scripts/activar-avisos-android.mjs` antes de `npx cap sync`, sin guardar en git el cambio de `capacitor.config.json`.
+
+El aviso solo dice que llegó un correo: nunca lleva remitente ni asunto. Los recordatorios del calendario usan el mismo registro y el canal de Android `calendario`; solo dicen cuándo es el evento, nunca su nombre ni el lugar, y al tocarlos se abre `/calendar`.
 
 ## Publicar en Google Play
 
 1. Crear la app en Play Console con el identificador `biz.minube.app` y aceptar Play App Signing.
 2. Guardar la clave de subida en los secretos del repositorio, nunca en el código: `ANDROID_FIRMA`, en una sola línea con la forma `contraseña:almacén en base64` (almacén PKCS12 con el alias `subida`; la contraseña no puede llevar dos puntos). Si se pierde, el titular de la cuenta puede pedir a Google que la cambie.
-3. Ejecutar en GitHub Actions «Versión de Android para Google Play» sobre `main`. Compila, firma y sube el número de versión solo. Con el secreto opcional `GOOGLE_SERVICES_JSON` incluye los avisos.
+3. Ejecutar en GitHub Actions «Versión de Android para Google Play» sobre `main`. Compila, firma y sube el número de versión solo. Necesita también el secreto `GOOGLE_SERVICES_JSON`: sin él se detiene, salvo que se desmarque «Incluir los avisos». No publicar una versión sin avisos después de una que los tenga.
 4. Descargar `app-release.aab` del resultado y subirlo a la prueba interna y, cuando esté bien, a producción. Una cuenta personal creada después del 13 de noviembre de 2023 necesita antes una prueba cerrada con al menos 12 personas durante 14 días; una cuenta de empresa no.
 
 ## Publicar en App Store

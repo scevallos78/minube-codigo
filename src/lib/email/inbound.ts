@@ -1,4 +1,5 @@
 import { isEmailAppOn } from "@/lib/apps/mail-app";
+import { discardUnsavedMessage } from "@/lib/mail-archive/retention";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { emitAfterReceive } from "@/lib/plugins/host";
 import { getDb } from "@/db";
@@ -280,7 +281,7 @@ export async function processInboundMessage(
 			}));
 		}
 	} catch (error) {
-		await db.delete(messages).where(eq(messages.id, messageId));
+		await discardUnsavedMessage(db, messageId);
 		throw error;
 	}
 

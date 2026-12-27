@@ -19,7 +19,7 @@ export function AppPushSettings() {
 		setBusy(true);
 		setFailed(false);
 		try {
-			if (enabled) await enableAppPush(t("nativeApp.pushTitle"));
+			if (enabled) await enableAppPush({ mail: t("nativeApp.pushTitle"), calendar: t("calendar.reminder") });
 			else {
 				await removeAppPush();
 				await disableAppPush();
@@ -33,7 +33,8 @@ export function AppPushSettings() {
 	}
 
 	let description = t("nativeApp.pushDescription");
-	if (state && !state.available) description = t("nativeApp.pushUnavailable");
+	if (state?.needsUpdate) description = t("nativeApp.pushUpdateApp");
+	else if (state && !state.available) description = t("nativeApp.pushUnavailable");
 	else if (state?.permission === "denied") description = t("nativeApp.pushBlocked");
 	return (
 		<div>

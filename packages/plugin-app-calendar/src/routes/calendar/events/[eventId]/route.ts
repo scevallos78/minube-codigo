@@ -4,9 +4,8 @@ import { getDb } from "@mailflare/plugin-sdk/host/db";
 import { calendarEventOverrides, calendarEvents } from "@mailflare/plugin-sdk/host/db/schema";
 import { getEnv } from "@mailflare/plugin-sdk/host/lib/cloudflare";
 import { createCalendarInvitation } from "@mailflare/plugin-sdk/host/lib/calendar/utils";
-import { isEmailAppOn } from "@mailflare/plugin-sdk/host/lib/apps/mail-app";
-import { sendEmail } from "@mailflare/plugin-sdk/host/lib/email/send";
-import { sendToAttendees } from "../../../../system/lib/calendar/invite-delivery";
+import { mailCalendarFile, removedAttendees, storedAttendees } from "../../../../system/lib/calendar/invite-mailer";
+import { eventSender } from "../../../../system/lib/calendar/invite-sender";
 import type { CalendarEventInput } from "../types";
 import type { CalendarEventRouteParams } from "./types";
 import { normalizeCalendarColor } from "@mailflare/plugin-sdk/host/lib/calendar/colors";
@@ -22,6 +21,19 @@ import { buildSplitAnnouncement } from "../../../../system/lib/calendar/split-an
 import { readJsonObject } from "@mailflare/plugin-sdk/host/lib/http/request";
 import { appGate } from "@mailflare/plugin-sdk/host/lib/apps/gate";
 import { cancelMeetingForEvent } from "@mailflare/plugin-sdk/host/lib/meetings/service";
+
+type EventRow = typeof calendarEvents.$inferSelect;
+
+/** The file that tells guests a whole event is gone. */
+function cancellationFile(event: EventRow, organizer: string, attendees: string[], sequence: number): ArrayBuffer {
+	return createCalendarInvitation({ title: event.title, description: event.description, location: event.location, startsAt: event.startsAt, endsAt: event.endsAt, uid: event.id, allDay: event.allDay, timeZone: event.timeZone, method: "CANCEL", organizer, attendees, sequence, reminderMinutes: null });
+}
+
+/** The file that describes a stored event as it is now: its repeat, the dates it skips and the ones that moved. */
+async function currentFile(db: ReturnType<typeof getDb>, event: EventRow, organizer: string, attendees: string[]): Promise<ArrayBuffer> {
+	const overrides = (await db.select().from(calendarEventOverrides).where(eq(calendarEventOverrides.eventId, event.id))).map((override) => ({ recurrenceId: new Date(override.occurrenceMs), startsAt: override.startsAt, endsAt: override.endsAt }));
+	return createCalendarInvitation({ title: event.title, description: event.description, location: event.location, startsAt: event.startsAt, endsAt: event.endsAt, uid: event.id, allDay: event.allDay, timeZone: event.timeZone, organizer, attendees, sequence: event.eventSequence ?? 0, reminderMinutes: event.reminderMinutes, repeat: event.repeat, rrule: event.rrule, repeatDays: parseCalendarRepeatDays(event.repeatDays), repeatAnchorDay: event.repeatAnchorDay, repeatUntil: event.repeatUntil, repeatInterval: event.repeat === "weekdays" ? 1 : normalizeRepeatInterval(event.repeatInterval), repeatWeekday: event.repeatWeekday, repeatWeek: event.repeatWeek, excludedOccurrences: parseExcludedOccurrences(event.excludedOccurrences), overrides });
+}
 
 async function patchHandler(request: Request, { params }: CalendarEventRouteParams) {
 	const env = getEnv();
@@ -47,8 +59,14 @@ async function patchHandler(request: Request, { params }: CalendarEventRoutePara
 	// A custom series has no repeat_until: its end lives in the rule, so ask the rule.
 	if (existing.rrule && effectiveFrom && rruleEndedBefore(existing.rrule, existing.startsAt, existing.timeZone, effectiveFrom)) return NextResponse.json({ error: "No future occurrences remain" }, { status: 404 });
 	const attendees = (input.attendees ?? []).map((email) => email.trim()).filter((email) => /^\S+@\S+\.\S+$/.test(email));
-	if (attendees.length && existing.mailboxId && input.from && !calendarKeyCanSendInvitations(key, existing.mailboxId)) return NextResponse.json({ error: "Sending invitations requires mail send permission for this mailbox" }, { status: 403 });
+	const previousAttendees = storedAttendees(existing.attendees);
+	if ((attendees.length || previousAttendees.length) && existing.mailboxId && input.from && !calendarKeyCanSendInvitations(key, existing.mailboxId)) return NextResponse.json({ error: "Sending invitations requires mail send permission for this mailbox" }, { status: 403 });
 	const inviteErrors: string[] = [];
+	const mailer = existing.mailboxId && input.from && !isInboundInvite
+		? { userId: user.id, mailboxId: existing.mailboxId, from: await eventSender(db, existing.mailboxId, input.from) }
+		: null;
+	// Edited from the calendar with no mailbox to send from: say so instead of leaving the guests out silently.
+	if (!key && !existing.mailboxId && !isInboundInvite) inviteErrors.push(...attendees);
 	if (input.moveOccurrenceToPast) {
 		if (!occurrence || existing.repeat === "none" || startsAt >= new Date()) return NextResponse.json({ error: "Choose a past time for this occurrence" }, { status: 400 });
 		const excluded = parseExcludedOccurrences(existing.excludedOccurrences);
@@ -62,13 +80,12 @@ async function patchHandler(request: Request, { params }: CalendarEventRoutePara
 		const seriesSequence = (existing.eventSequence ?? 0) + 1;
 		await db.insert(calendarEvents).values(moved);
 		await db.update(calendarEvents).set({ excludedOccurrences: JSON.stringify(newExcluded), eventSequence: seriesSequence, updatedAt: now }).where(eq(calendarEvents.id, existing.id));
-		if (attendees.length && existing.mailboxId && input.from && !isInboundInvite) {
-			const movedFile = createCalendarInvitation({ title: moved.title, description: moved.description, location: moved.location, startsAt, endsAt, uid: moved.id, allDay: moved.allDay, timeZone: moved.timeZone, organizer: input.from, attendees, sequence: 0, reminderMinutes: moved.reminderMinutes, repeat: "none", repeatDays: [], repeatAnchorDay: null, repeatUntil: null, repeatInterval: 1, repeatWeekday: null, repeatWeek: null, excludedOccurrences: [], overrides: [] });
-			// The series keeps its UID: tell guests it dropped this occurrence, with the same repeat/override context a PATCH resend carries.
-			const seriesOverrides = (await db.select().from(calendarEventOverrides).where(eq(calendarEventOverrides.eventId, existing.id))).map((override) => ({ recurrenceId: new Date(override.occurrenceMs), startsAt: override.startsAt, endsAt: override.endsAt }));
-			const seriesFile = createCalendarInvitation({ title: existing.title, description: existing.description, location: existing.location, startsAt: existing.startsAt, endsAt: existing.endsAt, uid: existing.id, allDay: existing.allDay, timeZone: existing.timeZone, organizer: input.from, attendees, sequence: seriesSequence, reminderMinutes: existing.reminderMinutes, repeat: existing.repeat, rrule: existing.rrule, repeatDays: parseCalendarRepeatDays(existing.repeatDays), repeatAnchorDay: existing.repeatAnchorDay, repeatUntil: existing.repeatUntil, repeatInterval: existing.repeat === "weekdays" ? 1 : normalizeRepeatInterval(existing.repeatInterval), repeatWeekday: existing.repeatWeekday, repeatWeek: existing.repeatWeek, excludedOccurrences: newExcluded, overrides: seriesOverrides });
-			inviteErrors.push(...await sendToAttendees(env, attendees, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, subject: `Updated invitation: ${moved.title}`, text: moved.description || `This event has been updated: ${moved.title}.`, attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: movedFile }] })));
-			inviteErrors.push(...await sendToAttendees(env, attendees, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, subject: `Updated invitation: ${existing.title}`, text: existing.description || `This event has been updated: ${existing.title}.`, attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: seriesFile }] })));
+		if (mailer) {
+			const movedFile = createCalendarInvitation({ title: moved.title, description: moved.description, location: moved.location, startsAt, endsAt, uid: moved.id, allDay: moved.allDay, timeZone: moved.timeZone, organizer: mailer.from, attendees, sequence: 0, reminderMinutes: moved.reminderMinutes });
+			// The series keeps its UID: tell its guests it dropped this occurrence, with the same repeat/override context a PATCH resend carries.
+			const series = { ...existing, excludedOccurrences: JSON.stringify(newExcluded), eventSequence: seriesSequence };
+			inviteErrors.push(...await mailCalendarFile(env, { ...mailer, attendees, kind: "update", event: moved, file: movedFile }));
+			inviteErrors.push(...await mailCalendarFile(env, { ...mailer, attendees: previousAttendees, kind: "update", event: series, file: await currentFile(db, series, mailer.from, previousAttendees) }));
 		}
 		return NextResponse.json(inviteErrors.length ? { ok: true, inviteErrors: [...new Set(inviteErrors)] } : { ok: true });
 	}
@@ -106,7 +123,7 @@ async function patchHandler(request: Request, { params }: CalendarEventRoutePara
 		for (const override of stored) {
 			if (override.occurrenceMs >= splitAt.getTime()) await db.update(calendarEventOverrides).set({ eventId: forkId, updatedAt: new Date() }).where(and(eq(calendarEventOverrides.eventId, existing.id), eq(calendarEventOverrides.occurrenceMs, override.occurrenceMs)));
 		}
-		if (attendees.length && existing.mailboxId && input.from && !isInboundInvite) {
+		if (mailer && (attendees.length || previousAttendees.length)) {
 			const toOverrides = (rows: typeof stored) => rows.map((override) => ({ recurrenceId: new Date(override.occurrenceMs), startsAt: override.startsAt, endsAt: override.endsAt }));
 			const { truncationFile, forkFile } = buildSplitAnnouncement({
 				original: {
@@ -129,19 +146,22 @@ async function patchHandler(request: Request, { params }: CalendarEventRoutePara
 					overrides: toOverrides(await db.select().from(calendarEventOverrides).where(eq(calendarEventOverrides.eventId, forkId))),
 					sequence: 0,
 				},
-				organizer: input.from, attendees,
+				organizer: mailer.from, attendees, originalAttendees: previousAttendees,
 			});
-			inviteErrors.push(...await sendToAttendees(env, attendees, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, subject: `Updated invitation: ${existing.title}`, text: existing.description || `This event has been updated: ${existing.title}.`, attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: truncationFile }] })));
-			inviteErrors.push(...await sendToAttendees(env, attendees, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, subject: `Invitation: ${event.title}`, text: event.description || `You are invited to ${event.title}.`, attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: forkFile }] })));
+			// Guests who stay get the new series in its own mail; for those left out, the dates from here on are cancelled.
+			const leaving = removedAttendees(previousAttendees, attendees);
+			inviteErrors.push(...await mailCalendarFile(env, { ...mailer, attendees: removedAttendees(previousAttendees, leaving), kind: "update", event: existing, file: truncationFile }));
+			inviteErrors.push(...await mailCalendarFile(env, { ...mailer, attendees: leaving, kind: "cancelFuture", event: existing, file: truncationFile }));
+			inviteErrors.push(...await mailCalendarFile(env, { ...mailer, attendees, kind: "invite", event, file: forkFile }));
 		}
 		return NextResponse.json(inviteErrors.length ? { ok: true, inviteErrors: [...new Set(inviteErrors)] } : { ok: true });
 	}
 	await db.update(calendarEvents).set({ title: event.title, description: event.description, location: event.location, attendees: event.attendees, color: event.color, repeat: event.repeat, repeatDays: event.repeatDays, repeatAnchorDay: event.repeatAnchorDay, repeatInterval: event.repeatInterval, repeatWeekday: event.repeatWeekday, repeatWeek: event.repeatWeek, repeatUntil: event.repeatUntil, rrule: event.rrule, allDay: event.allDay, ...(shifted ? { excludedOccurrences: shifted.excludedOccurrences } : {}), eventSequence: nextSequence, reminderMinutes: event.reminderMinutes, lastRemindedStart: null, timeZone, startsAt, endsAt, updatedAt: new Date() }).where(eq(calendarEvents.id, existing.id));
 	if (shifted?.moved) await shiftOverrides(db, user.id, existing.id, shifted.shift);
-	if (attendees.length && existing.mailboxId && input.from && !isInboundInvite) {
-		const overrides = (await db.select().from(calendarEventOverrides).where(eq(calendarEventOverrides.eventId, existing.id))).map((override) => ({ recurrenceId: new Date(override.occurrenceMs), startsAt: override.startsAt, endsAt: override.endsAt }));
-		const file = createCalendarInvitation({ title: event.title, description: event.description, location: event.location, startsAt: event.startsAt, endsAt: event.endsAt, uid: existing.id, allDay: event.allDay, timeZone: event.timeZone, organizer: input.from, attendees, sequence: nextSequence, reminderMinutes: event.reminderMinutes, repeat: event.repeat, rrule: event.rrule, repeatDays, repeatAnchorDay: event.repeatAnchorDay, repeatUntil: event.repeatUntil, repeatInterval: event.repeatInterval, repeatWeekday: event.repeatWeekday, repeatWeek: event.repeatWeek, excludedOccurrences: parseExcludedOccurrences(event.excludedOccurrences), overrides });
-		inviteErrors.push(...await sendToAttendees(env, attendees, (to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, subject: `Updated invitation: ${event.title}`, text: event.description || `This event has been updated: ${event.title}.`, attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: file }] })));
+	if (mailer) {
+		if (attendees.length) inviteErrors.push(...await mailCalendarFile(env, { ...mailer, attendees, kind: "update", event, file: await currentFile(db, event, mailer.from, attendees) }));
+		const leaving = removedAttendees(previousAttendees, attendees);
+		if (leaving.length) inviteErrors.push(...await mailCalendarFile(env, { ...mailer, attendees: leaving, kind: "cancel", event: existing, file: cancellationFile(existing, mailer.from, leaving, nextSequence) }));
 	}
 	return NextResponse.json(inviteErrors.length ? { ok: true, inviteErrors: [...new Set(inviteErrors)] } : { ok: true });
 }
@@ -162,24 +182,30 @@ async function deleteHandler(request: Request, { params }: CalendarEventRoutePar
 	// An invitation received by mail is never announced to its guests from here; cancelling one only removes the row.
 	const isInboundInvite = existing.responseStatus != null || existing.inviteMessageId != null;
 	if (existing.mailboxId && input.from && !calendarKeyCanSendInvitations(key, existing.mailboxId)) return NextResponse.json({ error: "Sending invitations requires mail send permission for this mailbox" }, { status: 403 });
+	const attendees = storedAttendees(existing.attendees);
+	const mailer = existing.mailboxId && input.from && !isInboundInvite && attendees.length
+		? { userId: user.id, mailboxId: existing.mailboxId, from: await eventSender(db, existing.mailboxId, input.from), attendees }
+		: null;
+	const nextSequence = (existing.eventSequence ?? 0) + 1;
+	// The event is already gone when a mail fails, so a failure is reported and never turned into an error.
+	const answer = (inviteErrors: string[]) => NextResponse.json(inviteErrors.length ? { ok: true, inviteErrors } : { ok: true });
 	if (existing.repeat !== "none" && effectiveFrom && effectiveFrom > existing.startsAt) {
-		await db.update(calendarEvents).set(existing.rrule ? { rrule: limitRrule(existing.rrule, effectiveFrom, existing.startsAt, existing.timeZone, existing.allDay), updatedAt: new Date() } : { repeatUntil: endLegacySeries(existing.repeatUntil, effectiveFrom), updatedAt: new Date() }).where(eq(calendarEvents.id, existing.id));
+		const end = existing.rrule
+			? { rrule: limitRrule(existing.rrule, effectiveFrom, existing.startsAt, existing.timeZone, existing.allDay) }
+			: { repeatUntil: endLegacySeries(existing.repeatUntil, effectiveFrom) };
+		const alreadyOver = existing.rrule ? rruleEndedBefore(existing.rrule, existing.startsAt, existing.timeZone, effectiveFrom) : existing.repeatUntil !== null && existing.repeatUntil <= effectiveFrom;
+		const ended = { ...existing, ...end, eventSequence: nextSequence, updatedAt: new Date() };
+		await db.update(calendarEvents).set({ ...end, eventSequence: ended.eventSequence, updatedAt: ended.updatedAt }).where(eq(calendarEvents.id, existing.id));
 		// Moved occurrences of a DAV series that fall in the part being deleted go with it.
 		if (existing.davObjectId === existing.id) await deleteOverridesFrom(db, user.id, existing.id, effectiveFrom);
-		return NextResponse.json({ ok: true });
+		if (!mailer || alreadyOver) return answer([]);
+		return answer(await mailCalendarFile(env, { ...mailer, kind: "cancelFuture", event: ended, file: await currentFile(db, ended, mailer.from, attendees) }));
 	}
 	await deleteSeriesRows(db, user.id, existing.id);
 	// The room goes with the event. Not being able to close it never stops the delete.
 	await cancelMeetingForEvent(env, user.id, existing.id).catch((cause) => console.error("Cancelling the meeting failed", cause));
-	if (!isInboundInvite && existing.mailboxId && input.from) {
-		let attendees: string[] = [];
-		try { attendees = (JSON.parse(existing.attendees || "[]") as string[]).filter((address) => /^\S+@\S+\.\S+$/.test(address)); } catch { attendees = []; }
-		if (attendees.length) {
-			const file = createCalendarInvitation({ title: existing.title, description: existing.description, location: existing.location, startsAt: existing.startsAt, endsAt: existing.endsAt, uid: existing.id, allDay: existing.allDay, timeZone: existing.timeZone, method: "CANCEL", organizer: input.from, attendees, sequence: (existing.eventSequence ?? 0) + 1, reminderMinutes: null, repeat: "none", repeatDays: [], repeatAnchorDay: null, repeatUntil: null, repeatInterval: 1, repeatWeekday: null, repeatWeek: null, excludedOccurrences: [], overrides: [] });
-			if (await isEmailAppOn(env)) await Promise.all(attendees.map((to) => sendEmail(env, { userId: user.id, mailboxId: existing.mailboxId!, from: input.from!, to, subject: `Cancelled: ${existing.title}`, text: `This event has been cancelled: ${existing.title}.`, attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: file }] })));
-		}
-	}
-	return NextResponse.json({ ok: true });
+	if (!mailer) return answer([]);
+	return answer(await mailCalendarFile(env, { ...mailer, kind: "cancel", event: existing, file: cancellationFile(existing, mailer.from, attendees, nextSequence) }));
 }
 
 export const PATCH = appGate("app-calendar", patchHandler);

@@ -10,7 +10,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = mkdtempSync(join(tmpdir(), "mailflare-calendar-invite-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
 await build({
-	entryPoints: { d: join(root, "packages/plugin-app-calendar/src/system/lib/calendar/invite-delivery.ts"), i: join(root, "src/lib/calendar/invite.ts"), r: join(root, "src/lib/calendar/invite-rules.ts"), u: join(root, "src/lib/calendar/utils.ts"), t: join(root, "src/lib/calendar/tool-occurrences.ts"), s: join(root, "packages/plugin-app-calendar/src/system/lib/calendar/split-announcement.ts") },
+	entryPoints: { d: join(root, "packages/plugin-app-calendar/src/system/lib/calendar/invite-delivery.ts"), i: join(root, "src/lib/calendar/invite.ts"), r: join(root, "src/lib/calendar/invite-rules.ts"), u: join(root, "src/lib/calendar/utils.ts"), t: join(root, "src/lib/calendar/tool-occurrences.ts"), w: join(root, "src/lib/calendar/invite-text.ts"), s: join(root, "packages/plugin-app-calendar/src/system/lib/calendar/split-announcement.ts") },
 	outdir: dir, outExtension: { ".js": ".mjs" }, bundle: true, platform: "node", format: "esm", logLevel: "silent",
 	alias: { "@": join(root, "src") },
 });
@@ -754,4 +754,41 @@ test("a failing invitation is reported per attendee instead of rejecting", async
 	assert.deepEqual(failed, ["b@example.com"]);
 	assert.deepEqual(sent, ["a@example.com", "c@example.com"]);
 	assert.deepEqual(await sendToAttendees({}, [], async () => { throw new Error("unused"); }), []);
+});
+
+test("a repeating invitation is written in the event zone, so its weekday survives an evening west of UTC", () => {
+	// Monday 20:00 in Guayaquil is Tuesday 01:00 UTC.
+	const startsAt = new Date("2026-11-03T01:00:00Z");
+	const text = new TextDecoder().decode(createCalendarInvitation({ title: "T", description: "", location: "", startsAt, endsAt: new Date("2026-11-03T02:00:00Z"), uid: "evt_1", sequence: 0, timeZone: "America/Guayaquil", repeat: "weekdays", repeatDays: [1], excludedOccurrences: [Date.parse("2026-11-10T01:00:00Z")], overrides: [{ recurrenceId: new Date("2026-11-17T01:00:00Z"), startsAt: new Date("2026-11-17T03:00:00Z"), endsAt: new Date("2026-11-17T04:00:00Z") }] }));
+	assert.match(text, /BEGIN:VTIMEZONE\r\nTZID:America\/Guayaquil/);
+	assert.match(text, /DTSTART;TZID=America\/Guayaquil:20261102T200000/);
+	assert.match(text, /EXDATE;TZID=America\/Guayaquil:20261109T200000/);
+	assert.match(text, /RECURRENCE-ID;TZID=America\/Guayaquil:20261116T200000/);
+	assert.match(text, /RRULE:FREQ=WEEKLY;BYDAY=MO/);
+	const invite = parseInvite(text, { timeZone: "America/Guayaquil" });
+	assert.equal(invite.startsAt.toISOString(), startsAt.toISOString());
+	assert.equal(invite.timeZone, "America/Guayaquil");
+	assert.equal(inviteRepeat(invite.rrule, invite.startsAt, invite.timeZone).repeat, "weekly");
+});
+
+test("a one-off invitation stays in UTC, and a month-end repeat keeps short months", () => {
+	const base = { title: "T", description: "", location: "", startsAt: new Date("2026-01-31T17:00:00Z"), endsAt: new Date("2026-01-31T18:00:00Z"), uid: "evt_1", sequence: 0, timeZone: "America/Guayaquil" };
+	const once = new TextDecoder().decode(createCalendarInvitation(base));
+	assert.match(once, /DTSTART:20260131T170000Z/);
+	assert.doesNotMatch(once, /VTIMEZONE/);
+	assert.match(new TextDecoder().decode(createCalendarInvitation({ ...base, repeat: "monthly", repeatAnchorDay: 31 })), /RRULE:FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1/);
+});
+
+test("invitation mail says what, when and where in the sender's language", async () => {
+	const { inviteMail, inviteAnswerWords } = await import(pathToFileURL(join(dir, "w.mjs")).href);
+	const event = { title: "Reunión\r\nBcc: x", description: "Traer informe", location: "Sala 4", startsAt: new Date("2026-11-02T20:00:00Z"), endsAt: new Date("2026-11-02T21:00:00Z"), timeZone: "America/Guayaquil", repeat: "weekly" };
+	const invite = inviteMail("invite", event, "es");
+	assert.equal(invite.subject, "Invitación: Reunión Bcc: x");
+	assert.match(invite.text, /lunes, 2 de noviembre de 2026.*15:00.*16:00.*America\/Guayaquil\), se repite/);
+	assert.match(invite.text, /Dónde: Sala 4\n\nTraer informe$/);
+	assert.equal(inviteMail("cancel", event, "es").subject, "Evento cancelado: Reunión Bcc: x");
+	assert.match(inviteMail("cancelFuture", event, "es").text, /ya no se repetirá/);
+	assert.equal(inviteMail("update", event, "de").subject, "Updated invitation: Reunión Bcc: x");
+	assert.match(inviteMail("invite", { ...event, allDay: true, startsAt: new Date("2026-11-02T05:00:00Z"), endsAt: new Date("2026-11-03T05:00:00Z") }, "es").text, /Cuándo: lunes, 2 de noviembre de 2026, todo el día/);
+	assert.deepEqual(inviteAnswerWords("declined", "es"), { subject: "Rechazada", verb: "rechazó", proposed: "Hora propuesta" });
 });

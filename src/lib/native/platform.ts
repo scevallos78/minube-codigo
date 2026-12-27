@@ -27,6 +27,14 @@ export function isNativeDebugBuild(): boolean {
 	return bridge()?.DEBUG === true;
 }
 
+/**
+ * Si esta app puede recibir avisos. Android necesita Firebase dentro de la app: sin él, registrar el teléfono la cierra.
+ * Las versiones que lo traen agregan esta marca al navegador (`mobile/scripts/activar-avisos-android.mjs`); la 1.0.0 no.
+ */
+export function canRegisterAppPush(platform: NativePlatform, userAgent: string): boolean {
+	return platform === "ios" || userAgent.includes("MinubeAvisos/");
+}
+
 /** En el servidor la app solo se reconoce por la marca que `mobile/capacitor.config.json` agrega al navegador. */
 export function isNativeUserAgent(userAgent: string | null): boolean {
 	return userAgent?.includes("MinubeApp/") ?? false;

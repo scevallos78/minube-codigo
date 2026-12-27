@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
@@ -27,7 +28,7 @@ async function bundle(entry, outfile) {
 const fcm = await bundle("src/lib/push/fcm.ts", "fcm.mjs");
 const { readPushTarget } = await bundle("src/lib/native/push-utils.ts", "push-utils.mjs");
 const { safeFileName } = await bundle("src/lib/native/files.ts", "files.mjs");
-const { isNativeUserAgent } = await bundle("src/lib/native/platform.ts", "platform.mjs");
+const { isNativeUserAgent, canRegisterAppPush } = await bundle("src/lib/native/platform.ts", "platform.mjs");
 const APP_ID = readFileSync(join(root, "src/lib/push/app-push.ts"), "utf8").match(/APP_ID = "([^"]+)"/)[1];
 
 const message = { type: "new_message", messageId: "msg_1", mailboxId: "mbx_1", from: "ana@ejemplo.com", fromName: "Ana Pérez", subject: "Factura secreta" };
@@ -54,6 +55,21 @@ test("el aviso de Android no revela remitente ni asunto, y abre el mensaje", () 
 	const body = fcm.buildFcmMessage("tok", "usr_1", message, { title: "minube.biz", body: "Tienes un correo nuevo" });
 	assert.doesNotMatch(JSON.stringify(body), /Ana|ejemplo|Factura/);
 	assert.deepEqual(readPushTarget(body.message.data), { messageId: "msg_1", accountId: "usr_1" });
+});
+
+test("un recordatorio del calendario va al canal «calendario» y abre el calendario, sin el título del evento", () => {
+	const content = { title: "Recordatorio de tu calendario", body: "Tienes un evento hoy a las 15:00", tag: "calendar:evt_1:1", url: "/calendar", channel: "calendario" };
+	const { message } = fcm.buildFcmContent("tok", "usr_1", content);
+	assert.deepEqual(message.notification, { title: content.title, body: content.body });
+	assert.deepEqual(message.android.notification, { channel_id: "calendario", tag: "calendar:evt_1:1" });
+	assert.deepEqual(readPushTarget(message.data), { url: "/calendar", accountId: "usr_1" });
+	assert.deepEqual(readPushTarget({ mf: { v: 1, accountId: "usr_1", url: "/calendar" } }), { url: "/calendar", accountId: "usr_1" });
+});
+
+test("el toque de un aviso no abre direcciones desconocidas", () => {
+	for (const url of ["https://malo.example", "//malo.example", "/calendar/../users", "/users", "javascript:alert(1)", 7]) {
+		assert.equal(readPushTarget({ accountId: "usr_1", url }), null, String(url));
+	}
 });
 
 test("el destino de un aviso se lee en los dos formatos y rechaza rutas", () => {
@@ -86,4 +102,70 @@ test("abrir un correo desde un aviso tiene su propia página", () => {
 	// Los avisos del teléfono y del navegador cargan /inbox/<id> desde cero, sin pasar por la lista.
 	assert.match(readFileSync(join(root, "src/app/(dashboard)/inbox/[messageId]/page.tsx"), "utf8"), /page="inbox\/\[messageId\]"/);
 	assert.match(readFileSync(join(root, "packages/plugin-app-email/src/pages.tsx"), "utf8"), /"inbox\/\[messageId\]":/);
+});
+
+/** `push.ts` con el teléfono y el servidor simulados: devuelve lo que la app le pidió al teléfono. */
+async function openApp({ platform, userAgent, server }) {
+	const calls = [];
+	const outfile = join(outDir, `push-${platform}-${Math.random().toString(36).slice(2)}.mjs`);
+	globalThis.pushTest = {
+		platform,
+		PushNotifications: new Proxy({}, { get: (_, name) => async (argument) => {
+			calls.push(name === "createChannel" ? `createChannel:${argument.id}` : name);
+			return { receive: "granted" };
+		} }),
+		authFetch: async () => Response.json(server),
+	};
+	globalThis.window = { Capacitor: { isNativePlatform: () => true, getPlatform: () => platform }, localStorage: { getItem: () => null, setItem() {}, removeItem() {} } };
+	Object.defineProperty(globalThis, "navigator", { value: { userAgent }, configurable: true });
+	await build({
+		entryPoints: [join(root, "src/lib/native/push.ts")], outfile, bundle: true, platform: "node", format: "esm", target: "node22", logLevel: "silent",
+		plugins: [{ name: "telefono", setup(builder) {
+			builder.onResolve({ filter: /^(@\/lib\/auth\/client|\.\/plugins)$/ }, ({ path }) => ({ path, namespace: "telefono" }));
+			builder.onLoad({ filter: /.*/, namespace: "telefono" }, () => ({ contents: 'export const { PushNotifications, authFetch } = globalThis.pushTest; export const getClientSessionToken = () => "sesion";' }));
+		} }],
+	});
+	const push = await import(pathToFileURL(outfile).href);
+	await push.syncAppPush({ mail: "Correo nuevo", calendar: "Recordatorio" });
+	const requested = [...calls];
+	return { calls: requested, state: await push.getAppPushState() };
+}
+
+const OLD_ANDROID = "Mozilla/5.0 (Linux; Android 17) MinubeApp/1";
+
+test("una app de Android sin Firebase nunca se registra: registrarla la cierra", async () => {
+	const { calls, state } = await openApp({ platform: "android", userAgent: OLD_ANDROID, server: { android: true, ios: false } });
+	assert.deepEqual(calls, []);
+	assert.deepEqual([state.available, state.needsUpdate, state.enabled], [false, true, false]);
+	const off = await openApp({ platform: "android", userAgent: OLD_ANDROID, server: { android: false, ios: false } });
+	assert.equal(off.state.needsUpdate, false, "sin claves en el servidor, actualizar no serviría");
+});
+
+test("una app de Android con Firebase crea los dos canales y se registra", async () => {
+	const { calls, state } = await openApp({ platform: "android", userAgent: `${OLD_ANDROID} MinubeAvisos/1`, server: { android: true, ios: false } });
+	assert.deepEqual(calls.filter((name) => name !== "addListener"), ["checkPermissions", "createChannel:correo", "createChannel:calendario", "register"]);
+	assert.deepEqual([state.available, state.needsUpdate, state.enabled], [true, false, true]);
+	assert.equal(canRegisterAppPush("ios", "MinubeApp/1"), true);
+});
+
+test("activar los avisos exige el archivo de Firebase de esta app y deja la marca una sola vez", () => {
+	const mobile = join(outDir, "mobile");
+	mkdirSync(join(mobile, "android/app"), { recursive: true });
+	cpSync(join(root, "mobile/scripts/activar-avisos-android.mjs"), join(mobile, "scripts/activar-avisos-android.mjs"));
+	cpSync(join(root, "mobile/capacitor.config.json"), join(mobile, "capacitor.config.json"));
+	const run = (json) => spawnSync(process.execPath, [join(mobile, "scripts/activar-avisos-android.mjs")], { env: { ...process.env, GOOGLE_SERVICES_JSON: json } }).status;
+	const services = (name) => JSON.stringify({ client: [{ client_info: { android_client_info: { package_name: name } } }] });
+	for (const bad of ["", "{mal", services("otra.app")]) assert.equal(run(bad), 1, bad);
+	assert.equal(existsSync(join(mobile, "android/app/google-services.json")), false);
+	assert.equal(run(services(APP_ID)), 0);
+	assert.equal(run(services(APP_ID)), 0);
+	const { appendUserAgent } = JSON.parse(readFileSync(join(mobile, "capacitor.config.json"), "utf8"));
+	assert.equal(appendUserAgent, "MinubeApp/1 MinubeAvisos/1");
+	assert.equal(canRegisterAppPush("android", appendUserAgent), true);
+});
+
+test("Firebase no crea el identificador del teléfono hasta que la persona acepta los avisos, y no hay estadísticas", () => {
+	// Google Play tiene declarado el identificador como opcional y la app sin estadísticas.
+	assert.match(readFileSync(join(root, "mobile/android/app/src/main/AndroidManifest.xml"), "utf8"), /firebase_messaging_auto_init_enabled"\s+android:value="false"/);
+	for (const file of ["mobile/package.json", "mobile/android/app/build.gradle", "mobile/android/build.gradle"]) assert.doesNotMatch(readFileSync(join(root, file), "utf8"), /analytics|crashlytics/i);
 });

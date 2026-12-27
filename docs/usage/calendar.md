@@ -10,7 +10,7 @@ Create events, invite guests and see your calendar in other apps.
 4. Optional: **Repeat**, **Reminder**, guests, location, description, color.
 5. Select **Create event**.
 
-Guests you add get an email invitation when a sending mailbox is chosen. Replies show on the event.
+Guests you add get an email invitation when a sending mailbox is chosen. Replies show on the event. Guests also get an email when the event changes, when you delete it, when you end a repeating event and when you take them off the guest list.
 
 ## Change events
 
@@ -21,7 +21,7 @@ Switch between **Day**, **Week** and **Month** views.
 
 ## Get reminders
 
-Choose a **Reminder**, from at time of event to 1 week before. Reminders are push notifications: turn them on under **Settings → Inbox → Notifications**.
+Choose a **Reminder**, from at time of event to 1 week before. Reminders are push notifications: turn them on under **Settings → Inbox → Notifications**. On the phone app a reminder says when the event is, not its name or place, because it passes through Google or Apple.
 
 ## Show it in Google Calendar, Outlook or iPhone
 
