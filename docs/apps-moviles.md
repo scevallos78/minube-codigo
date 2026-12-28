@@ -40,7 +40,7 @@ El aviso solo dice que llegó un correo: nunca lleva remitente ni asunto. Los re
 1. Crear la app en Play Console con el identificador `biz.minube.app` y aceptar Play App Signing.
 2. Guardar la clave de subida en los secretos del repositorio, nunca en el código: `ANDROID_FIRMA`, en una sola línea con la forma `contraseña:almacén en base64` (almacén PKCS12 con el alias `subida`; la contraseña no puede llevar dos puntos). Si se pierde, el titular de la cuenta puede pedir a Google que la cambie.
 3. Ejecutar en GitHub Actions «Versión de Android para Google Play» sobre `main`. Compila, firma y sube el número de versión solo. Necesita también el secreto `GOOGLE_SERVICES_JSON`: sin él se detiene, salvo que se desmarque «Incluir los avisos». No publicar una versión sin avisos después de una que los tenga.
-4. Descargar `app-release.aab` del resultado y subirlo a la prueba interna y, cuando esté bien, a producción. Una cuenta personal creada después del 13 de noviembre de 2023 necesita antes una prueba cerrada con al menos 12 personas durante 14 días; una cuenta de empresa no.
+4. El mismo proceso lo sube solo a la prueba interna, con las novedades de `mobile/tiendas/novedades.txt`. Cuando esté bien, pasarlo a producción en Play Console. Una cuenta personal creada después del 13 de noviembre de 2023 necesita antes una prueba cerrada con al menos 12 personas durante 14 días; una cuenta de empresa no.
 
 ## Publicar en App Store
 

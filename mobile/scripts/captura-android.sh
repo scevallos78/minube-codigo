@@ -27,6 +27,12 @@ adb shell am start -W -n "$app/.MainActivity"
 esperar_texto android-inicio "Iniciar sesión|Sign in"
 adb shell am force-stop "$app"
 adb shell cmd connectivity airplane-mode enable
+# El modo avión tarda en cortar la red: si la app se abre antes, carga la página en vez del aviso.
+for _ in $(seq 1 30); do
+	if adb shell dumpsys connectivity | grep -q "Active default network: none"; then break; fi
+	sleep 1
+done
+adb shell dumpsys connectivity | grep "Active default network: none"
 adb shell am start -W -n "$app/.MainActivity"
 esperar_texto android-sin-conexion "Sin conexión"
 adb shell cmd connectivity airplane-mode disable
