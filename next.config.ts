@@ -59,6 +59,23 @@ const nextConfig: NextConfig = {
 				headers: getSecurityHeaders(isVercel ? uploadSources() : []),
 			},
 			{ source: `${GUEST_CALL_PREFIX}/:id`, headers: getGuestCallHeaders() },
+			{
+				source: "/descargas/:archivo(.*\\.apk)",
+				headers: [
+					{ key: "Content-Type", value: "application/vnd.android.package-archive" },
+					{ key: "Content-Disposition", value: "attachment" },
+					{ key: "X-Robots-Tag", value: "noindex" },
+				],
+			},
+		];
+	},
+	// Dirección corta para bajar la app de Android de prueba; no permanente, porque el archivo cambia con cada versión.
+	async redirects() {
+		const destination = "/descargas/minube-prueba-1.1.0.apk";
+		return [
+			{ source: "/apk", destination, permanent: false },
+			// apk.<dominio> solo sirve la descarga: ninguna otra página de la app se abre ahí.
+			{ source: "/:path((?!descargas/).*)", has: [{ type: "host", value: "apk\\..*" }], destination, permanent: false },
 		];
 	},
 };

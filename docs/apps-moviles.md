@@ -21,6 +21,8 @@ npx cap open android   # o ios
 
 El flujo «Apps móviles» de GitHub Actions compila las dos en cada PR que toca `mobile/`, las abre en un emulador y guarda capturas. Falla si alguna se cierra o si Android no muestra la pantalla de entrada. El `.apk` que deja para descargar está firmado con una clave desechable: sirve para probar, no para la tienda.
 
+`https://apk.minube.biz/apk` (o `https://app.minube.biz/apk`) baja la app de prueba con avisos (`public/descargas/`, dirección en `next.config.ts`). Cualquiera con la dirección puede bajarla. Está firmada con una clave desechable: hay que desinstalarla antes de instalar la de Google Play. Quitarla cuando la app esté publicada.
+
 ## Avisos de correo nuevo
 
 Sin estas claves la app funciona igual y no pide permiso de avisos.
