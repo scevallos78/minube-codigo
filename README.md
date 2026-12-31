@@ -4,7 +4,7 @@ Correo, calendario, reservas y archivos para empresas con varios dominios. El se
 
 minube.biz se basa en [Mailflare](https://github.com/hieunc229/mailflare), de Hieu Nguyen y colaboradores, y se publica bajo la licencia [AGPL-3.0](LICENSE). Los autores y los cambios están en [NOTICE](NOTICE). No está respaldado por los autores de Mailflare.
 
-Este repositorio es una copia de la versión en producción (`9d37fba`). Para correrlo en tu computadora, lee [docs/minube-local.md](docs/minube-local.md). Preguntas: soporte@minube.biz.
+Este repositorio es una copia de la versión en producción (`2bd113a`). Para correrlo en tu computadora, lee [docs/minube-local.md](docs/minube-local.md). Preguntas: soporte@minube.biz.
 
 ---
 
